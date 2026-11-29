@@ -32,6 +32,7 @@ Usage (produce the labelling sheet the faithfulness eval will need):
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 from pathlib import Path
@@ -232,44 +233,75 @@ def check_claim_numbers(claim_text: str, evidence_text: str) -> dict:
 
 # --- CLI: build the labelling sheet for the faithfulness eval ---------------------------
 
-def build_labelling_sheet(answers_path: Path, out_path: Path) -> None:
-    """Decompose every answered answerable into claims and write a sheet to hand-label.
+# A focused, reproducible set of ~15 queries to label (all their claims). Chosen to span
+# query types AND include the known-tricky cases so the gold set exercises every verdict:
+#   supported, miscited (q037/q067, flagged by the numeric check), uncited/meta (q101/q104),
+#   OR-written-as-HR (q028), wrong-subgroup figures (q058). Keeps the human effort to ~40
+#   claims instead of all 250 while still measuring precision/recall defensibly.
+CURATED_QIDS = ["q019", "q021", "q028", "q037", "q044", "q047", "q054", "q058",
+                "q059", "q063", "q067", "q068", "q101", "q104", "q106"]
 
-    We only decompose rows that actually answered (abstentions have no claims). Each output
-    row is one claim with blank `label_verdict` / `label_note` fields for a human to fill:
-    the claim-level gold the model A/B (decisions.md D69) will be scored against.
+
+def build_labelling_sheet(answers_path: Path, chunks_path: Path, out_path: Path,
+                          query_ids: list[str] | None = None) -> None:
+    """Write a CSV the group can label in a spreadsheet: one row per claim, cited passage
+    inlined, with a blank `label_verdict` column to fill.
+
+    The cited passage is shown so the labeller doesn't have to look chunks up, and the other
+    retrieved passages are listed briefly so `supported_but_miscited` is checkable. The
+    numeric check's result is shown as a neutral hint, not a pre-filled verdict (the gold
+    must stay independent of the system we're evaluating).
     """
+    wanted = set(query_ids or CURATED_QIDS)
+    chunk_texts = load_chunk_texts(chunks_path)
     rows = [json.loads(l) for l in answers_path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
-    sheet = []
-    n_answers = n_claims = n_uncited = 0
+    out_rows = []
     for row in rows:
+        if row["query_id"] not in wanted:
+            continue
         if row.get("abstained") or row["answer"].strip() == NO_EVIDENCE:
             continue
-        n_answers += 1
+        seen = row.get("retrieved_chunk_ids", [])
         for claim in decompose_claims(row["answer"]):
-            n_claims += 1
-            if not claim["cited_sources"]:
-                n_uncited += 1
-            sheet.append({
+            cited_ev = resolve_evidence(claim["cited_sources"], seen, chunk_texts)
+            numbers = check_claim_numbers(claim["text"], cited_ev)
+            cited_set = set(claim["cited_sources"])
+            others = []
+            for i, cid in enumerate(seen, start=1):
+                if i in cited_set:
+                    continue
+                txt = chunk_texts.get(cid, "")
+                if txt:
+                    doc = cid.rsplit("_chunk_", 1)[0]
+                    others.append(f"[{i}] {doc}: {txt[:150]}")
+            out_rows.append({
                 "query_id":      row["query_id"],
                 "query_type":    row.get("query_type", ""),
                 "claim_index":   claim["claim_index"],
                 "claim_text":    claim["text"],
-                "cited_sources": claim["cited_sources"],
-                "sources_seen":  row.get("retrieved_chunk_ids", []),
-                # fill one: supported_as_cited | supported_but_miscited | unsupported | not_a_claim
-                # (not_a_claim = a meta/hedge sentence, e.g. "X is not detailed in the sources",
-                #  or a non-factual lead-in — excluded from scoring, not counted as a failure)
-                "label_verdict": "",
+                "cited_sources": ",".join(map(str, claim["cited_sources"])) or "(uncited)",
+                "cited_evidence": cited_ev[:1000],
+                "other_retrieved_passages": "  ||  ".join(others)[:1400],
+                "numeric_hint":  ("numbers not in cited: " + ", ".join(numbers["unmatched"]))
+                                 if numbers["unmatched"] else "numbers ok",
+                "label_verdict": "",   # supported_as_cited | supported_but_miscited | unsupported | not_a_claim
                 "label_note":    "",
             })
 
-    out_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in sheet) + "\n", encoding="utf-8")
-    print(f"answers decomposed: {n_answers}")
-    print(f"claims extracted:   {n_claims}  (avg {n_claims / max(n_answers, 1):.1f} per answer)")
-    print(f"uncited claims:     {n_uncited}  ({100 * n_uncited / max(n_claims, 1):.0f}% — flag candidates)")
-    print(f"labelling sheet ->  {out_path}")
+    fields = ["query_id", "query_type", "claim_index", "claim_text", "cited_sources",
+              "cited_evidence", "other_retrieved_passages", "numeric_hint",
+              "label_verdict", "label_note"]
+    with out_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(out_rows)
+
+    print(f"queries in sheet: {len(wanted)}  (curated set)")
+    print(f"claims to label:  {len(out_rows)}")
+    print(f"labelling CSV ->  {out_path}")
+    print("Open in Excel/Google Sheets; fill the label_verdict column with one of:")
+    print("  supported_as_cited | supported_but_miscited | unsupported | not_a_claim")
 
 
 def report_numeric_flags(answers_path: Path, chunks_path: Path) -> None:
@@ -319,16 +351,21 @@ def report_numeric_flags(answers_path: Path, chunks_path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Answer decomposition + numeric grounding check (Stage 9, parts 1-2a).")
     parser.add_argument("--answers", required=True, help="Answer JSONL from eval_answers (e.g. eval/answers_gold_47docs_safetynet.jsonl)")
-    parser.add_argument("--out", help="Write the claim labelling sheet to this JSONL")
-    parser.add_argument("--check-numbers", metavar="CHUNKS", help="Run the numeric grounding check using this chunks.jsonl")
+    parser.add_argument("--chunks", help="chunks.jsonl (needed for --out and --check-numbers)")
+    parser.add_argument("--out", help="Write the claim labelling CSV to this path")
+    parser.add_argument("--check-numbers", action="store_true", help="Run the numeric grounding check")
     args = parser.parse_args()
 
     if args.check_numbers:
-        report_numeric_flags(Path(args.answers), Path(args.check_numbers))
+        if not args.chunks:
+            parser.error("--check-numbers needs --chunks")
+        report_numeric_flags(Path(args.answers), Path(args.chunks))
     elif args.out:
-        build_labelling_sheet(Path(args.answers), Path(args.out))
+        if not args.chunks:
+            parser.error("--out needs --chunks (to inline the cited passages)")
+        build_labelling_sheet(Path(args.answers), Path(args.chunks), Path(args.out))
     else:
-        parser.error("give --out (build labelling sheet) or --check-numbers CHUNKS (run numeric check)")
+        parser.error("give --out <csv> (build labelling sheet) or --check-numbers (run numeric check), both with --chunks")
 
 
 if __name__ == "__main__":
