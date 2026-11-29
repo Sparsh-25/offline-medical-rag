@@ -19,6 +19,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 BANK_PATH = _ROOT / "eval" / "demo_bank.jsonl"
+VERDICTS_PATH = _ROOT / "eval" / "demo_verdicts.jsonl"
 OUT_PATH = Path(__file__).parent / "demo_viewer.html"
 
 # The page shell. __DATA__ is replaced with the bank as a JSON array. The CSS mirrors
@@ -63,6 +64,19 @@ PAGE = """<!doctype html>
   .src .hd { font-size:12px; color:var(--accent); font-weight:600; }
   .src .snip { font-size:12.5px; color:#333; margin-top:5px; max-height:7em; overflow:auto; white-space:pre-wrap; }
   .empty { color:var(--muted); padding:20px 4px; }
+  .claimv { border:1px solid var(--line); border-left-width:4px; border-radius:6px; padding:7px 10px; margin-top:7px; font-size:13px; }
+  .claimv.supported    { border-left-color:var(--good); }
+  .claimv.not_a_claim  { border-left-color:#aaa; }
+  .claimv.miscited     { border-left-color:var(--warn); }
+  .claimv.ratio_mislabel { border-left-color:var(--warn); }
+  .claimv.unsupported  { border-left-color:var(--bad); }
+  .vbadge { font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px; margin-right:6px; }
+  .vbadge.supported { background:#e7f1ec; color:var(--good); }
+  .vbadge.not_a_claim { background:#eee; color:#666; }
+  .vbadge.miscited, .vbadge.ratio_mislabel { background:#fbf1d8; color:var(--warn); }
+  .vbadge.unsupported { background:#fdeeec; color:var(--bad); }
+  .vreason { color:var(--bad); font-size:12px; margin-top:4px; }
+  .flagmark { margin-left:auto; font-size:11px; font-weight:700; color:var(--warn); }
 </style>
 </head>
 <body>
@@ -85,9 +99,11 @@ function isCorrect(r){ return r.expected === (r.abstained ? "abstain" : "answer"
 function esc(s){ return (s||"").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
 function median(a){ if(!a.length) return 0; const s=[...a].sort((x,y)=>x-y); const m=s.length>>1;
   return s.length%2 ? s[m] : (s[m-1]+s[m])/2; }
+// A claim is "flagged" if the verifier didn't find it cleanly supported (and it's a real claim).
+function flagCount(r){ return (r.verdicts||[]).filter(c => c.verdict!=="supported" && c.verdict!=="not_a_claim").length; }
 
 const FILTERS = [
-  ["all","All"], ["answer","Answerable"], ["abstain","Abstain"], ["miss","Mismatches"]
+  ["all","All"], ["answer","Answerable"], ["abstain","Abstain"], ["miss","Mismatches"], ["flagged","Flagged claims"]
 ];
 let active = "all";
 let selected = null;
@@ -95,6 +111,7 @@ let selected = null;
 function matches(r){
   if(active==="all") return true;
   if(active==="miss") return !isCorrect(r);
+  if(active==="flagged") return flagCount(r) > 0;
   return r.expected === active;
 }
 
@@ -104,8 +121,11 @@ function renderStats(){
   const ansOk = ans.filter(r=>!r.abstained).length;
   const absOk = abs.filter(r=>r.abstained).length;
   const med = median(DATA.map(r=>r.timing && r.timing.total_s).filter(x=>x!=null));
+  const claims = DATA.reduce((n,r)=> n + (r.verdicts||[]).length, 0);
+  const flags = DATA.reduce((n,r)=> n + flagCount(r), 0);
+  const faith = claims ? ` · faithfulness ${claims} claims checked, ${flags} flagged` : "";
   document.getElementById("stats").textContent =
-    `${DATA.length} questions · answerable ${ansOk}/${ans.length} answered · abstain ${absOk}/${abs.length} abstained · median ${med.toFixed(1)}s end-to-end`;
+    `${DATA.length} questions · answerable ${ansOk}/${ans.length} answered · abstain ${absOk}/${abs.length} abstained · median ${med.toFixed(1)}s end-to-end${faith}`;
 }
 
 function renderChips(){
@@ -113,7 +133,8 @@ function renderChips(){
   for(const [k,label] of FILTERS){
     const c = document.createElement("div");
     c.className = "chip" + (active===k?" on":"");
-    c.textContent = label + (k!=="all" ? ` (${DATA.filter(r=> k==="miss"?!isCorrect(r):r.expected===k).length})` : "");
+    const count = DATA.filter(r=> k==="miss" ? !isCorrect(r) : k==="flagged" ? flagCount(r)>0 : r.expected===k).length;
+    c.textContent = label + (k!=="all" ? ` (${count})` : "");
     c.onclick = () => { active=k; render(); };
     el.appendChild(c);
   }
@@ -127,9 +148,11 @@ function renderList(){
     const d = document.createElement("div");
     d.className = "q" + (selected===r.id?" sel":"");
     const ok = isCorrect(r);
+    const flags = flagCount(r);
     d.innerHTML =
       `<div class="top"><span class="tag ${r.expected}">${r.expected}</span>`+
       `<span>${esc(r.category)}</span>`+
+      (flags ? `<span class="flagmark">⚑${flags}</span>` : "")+
       `<span class="dot ${ok?'ok':'miss'}">${ok?'✓':'⚠'}</span></div>`+
       `<div class="txt">${esc(r.question)}</div>`;
     d.onclick = () => { selected=r.id; render(); };
@@ -152,6 +175,18 @@ function renderDetail(){
     `<span class="badge">ret ${t.retrieval_s ?? '?'}s · gen ${t.generation_s ?? '?'}s · total ${t.total_s ?? '?'}s</span>`+
     `</div>`;
   html += `<div class="answer${r.abstained?' abstained':''}">${esc(r.answer)}</div>`;
+
+  if(r.verdicts && r.verdicts.length){
+    html += `<div class="srch2">Faithfulness check (per claim)</div>`;
+    for(const v of r.verdicts){
+      const cite = v.cited_sources && v.cited_sources.length ? ` [SOURCE ${v.cited_sources.join(", ")}]` : "";
+      html += `<div class="claimv ${v.verdict}"><span class="vbadge ${v.verdict}">${v.verdict.replace(/_/g,' ')}</span>`+
+              `${esc(v.claim)}${cite}`+
+              (v.reasons && v.reasons.length ? `<div class="vreason">${esc(v.reasons.join('; '))}</div>` : "")+
+              `</div>`;
+    }
+  }
+
   if(r.sources && r.sources.length){
     html += `<div class="srch2">Sources the answer was grounded in</div>`;
     for(const s of r.sources){
@@ -174,11 +209,25 @@ def main() -> None:
     if not BANK_PATH.exists():
         raise SystemExit(f"No bank at {BANK_PATH}. Run `python -m eval.run_demo_bank` on the box first.")
     rows = [json.loads(l) for l in BANK_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    # Attach the per-claim faithfulness verdicts (Stage 9) if they've been generated. Build
+    # them with: python -m src.verify_answer --answers eval/demo_bank.jsonl --chunks
+    #            data/chunks/chunks.jsonl --verify --verdicts-out eval/demo_verdicts.jsonl
+    verdicts = {}
+    if VERDICTS_PATH.exists():
+        for line in VERDICTS_PATH.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                v = json.loads(line)
+                verdicts[v["id"]] = v["claims"]
+    for row in rows:
+        row["verdicts"] = verdicts.get(row.get("id") or row.get("query_id"), [])
+
     # json.dumps is safe to drop into a <script> here because our data has no "</script>";
     # guard anyway by escaping any stray closing tag.
     data = json.dumps(rows, ensure_ascii=False).replace("</", "<\\/")
     OUT_PATH.write_text(PAGE.replace("__DATA__", data), encoding="utf-8")
     print(f"{len(rows)} questions -> {OUT_PATH}")
+    print(f"faithfulness verdicts: {'attached' if verdicts else 'none found (run src.verify_answer --verify)'}")
     print("Open that file directly in a browser (no server, no GPU needed).")
 
 

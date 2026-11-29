@@ -142,6 +142,19 @@ def resolve_evidence(cited_sources: list[int], sources_seen: list[str], chunk_te
     return "\n".join(chunk_texts.get(cid, "") for cid in ids)
 
 
+def _row_id(row: dict) -> str:
+    """Answer rows use `query_id` (gold eval) or `id` (demo bank)."""
+    return row.get("query_id") or row.get("id", "")
+
+
+def _seen_ids(row: dict) -> list[str]:
+    """Chunk ids the model saw, in source order — from `retrieved_chunk_ids` (gold eval) or
+    from the `sources` list by rank (demo bank)."""
+    if row.get("retrieved_chunk_ids"):
+        return row["retrieved_chunk_ids"]
+    return [s["chunk_id"] for s in sorted(row.get("sources", []), key=lambda s: s.get("rank", 0))]
+
+
 # --- numeric grounding check (the deterministic primary signal, D69) --------------------
 # Our safety-critical claims are quantitative (HR, %, dose, CI, cost), and this is exactly
 # where NLI is blind. So for every number in a claim we require a matching number in the
@@ -515,7 +528,7 @@ def report_verification(answers_path: Path, chunks_path: Path, out_path: Path | 
     for row in rows:
         if row.get("abstained") or row["answer"].strip() == NO_EVIDENCE:
             continue
-        seen = row.get("retrieved_chunk_ids", [])
+        seen = _seen_ids(row)
         full_ev = resolve_evidence([], seen, chunk_texts)
         claim_verdicts = []
         for claim in decompose_claims(row["answer"]):
@@ -525,8 +538,8 @@ def report_verification(answers_path: Path, chunks_path: Path, out_path: Path | 
             verdict_counts[result["verdict"]] += 1
             claim_verdicts.append({"claim": claim["text"], "cited_sources": claim["cited_sources"], **result})
             if result["verdict"] not in ("supported", "not_a_claim"):
-                flagged.append((row["query_id"], result["verdict"], result["reasons"], claim["text"]))
-        out_rows.append({"query_id": row["query_id"], "claims": claim_verdicts})
+                flagged.append((_row_id(row), result["verdict"], result["reasons"], claim["text"]))
+        out_rows.append({"id": _row_id(row), "claims": claim_verdicts})
 
     print(f"\n=== deterministic verification ({n_claims} claims from {len(out_rows)} answers) ===\n")
     for v in ("supported", "not_a_claim", "miscited", "ratio_mislabel", "unsupported"):
