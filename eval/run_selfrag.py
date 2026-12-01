@@ -16,8 +16,21 @@ passages, vs our domain pipeline + deterministic check", not "we beat SOTA".
 How passages are fed: the model's own prompt format accepts pre-retrieved text
 (`### Instruction:\n{q}\n\n### Response:\n[Retrieval]<paragraph>{passages}</paragraph>`), which is
 exactly how Self-RAG's released eval consumes provided contexts. We give it the SAME chunks our full
-pipeline used (read from answers_gold_47docs_safetynet.jsonl's retrieved_chunk_ids), concatenated, so
-both systems reason over identical evidence.
+pipeline retrieved (read from the passages file's retrieved_chunk_ids), but BUDGETED: only the top-N
+reranked chunks (--top-passages, default 3) and capped at --passage-tokens (default 2500). This is
+required and fair: Self-RAG's base is Llama-2-7B with a 4096-token context — concatenating all 7-10
+full chunks overflows it and is off-distribution (Self-RAG was trained on a few passages per
+[Retrieval] segment, not a 10-chunk wall), which made an earlier unbudgeted run degenerate into
+repetition/empty output. A bounded top-N passage set is also how Self-RAG's own released eval feeds
+contexts, so this makes the comparison MORE faithful to its intended use, not less. The exact chunks
+actually fed are recorded per row in retrieved_chunk_ids, so verify_answer grades each system against
+the evidence IT saw.
+
+We also store the RAW, un-stripped generation (raw_answer) next to the cleaned answer, so a negative
+answered with Self-RAG's own [Irrelevant]/[No support] reflection tokens is distinguishable from a
+genuinely empty/broken output (clean_answer() strips those tokens). Decoding adds a standard
+repetition_penalty (--repetition-penalty, default 1.2) to guard the known 7B greedy-decoding
+degeneration; it is applied uniformly to every query, not tuned to any result.
 
 Output is written in the SAME row shape as eval_answers.py (query_id, answer, retrieved_chunk_ids,
 abstained, ...), so src.verify_answer grades it unchanged. Self-RAG emits no [SOURCE n] citations, so
@@ -120,19 +133,39 @@ def load_model(model_name: str):
     return _model, _tok
 
 
-def generate(model_name: str, prompt: str, max_new_tokens: int = 512) -> str:
+def _truncate_to_tokens(tok, text: str, max_tokens: int) -> str:
+    """Truncate passage text to at most max_tokens so the built prompt fits Self-RAG's 4096 window.
+    Done on the passage text (not the final input_ids) so the [Retrieval]<paragraph>...</paragraph>
+    wrapper stays intact around whatever survives."""
+    ids = tok(text, add_special_tokens=False)["input_ids"]
+    if len(ids) <= max_tokens:
+        return text
+    return tok.decode(ids[:max_tokens], skip_special_tokens=True)
+
+
+def generate(model_name: str, query: str, passages_text: str, max_new_tokens: int = 512,
+             passage_tokens: int = 2500, repetition_penalty: float = 1.2) -> tuple[str, str]:
+    """Generate one Self-RAG answer. Returns (raw_decoded, cleaned). Passages are token-budgeted to
+    leave room to generate inside the 4096 window; repetition_penalty guards 7B greedy degeneration.
+    Both are applied uniformly to every query, never tuned per result."""
     import torch
     model, tok = load_model(model_name)
+    passages_text = _truncate_to_tokens(tok, passages_text, passage_tokens)
+    prompt = build_prompt(query, passages_text)
     inputs = tok(prompt, return_tensors="pt").to(model.device)
     with torch.no_grad():
-        out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)  # greedy, deterministic
+        out = model.generate(
+            **inputs, max_new_tokens=max_new_tokens, do_sample=False,  # greedy, deterministic
+            repetition_penalty=repetition_penalty,
+        )
     # decode only the newly generated tokens (skip the prompt)
     gen = out[0][inputs["input_ids"].shape[1]:]
-    decoded = tok.decode(gen, skip_special_tokens=False)
-    return clean_answer(decoded)
+    raw = tok.decode(gen, skip_special_tokens=False)
+    return raw, clean_answer(raw)
 
 
-def run_generation(model_name: str, limit: int | None):
+def run_generation(model_name: str, limit: int | None, top_passages: int,
+                   passage_tokens: int, max_new_tokens: int, repetition_penalty: float):
     chunk_texts = load_chunk_texts()
     inputs = load_inputs()
     done = load_done()
@@ -140,13 +173,17 @@ def run_generation(model_name: str, limit: int | None):
     if limit:
         todo = todo[:limit]
     print(f"queries: {len(inputs)} | done: {len(done)} | to run now: {len(todo)}  (model: {model_name})")
+    print(f"passage budget: top-{top_passages} chunks, <= {passage_tokens} tokens | "
+          f"max_new_tokens={max_new_tokens} | repetition_penalty={repetition_penalty}")
 
     with OUT_PATH.open("a", encoding="utf-8") as f:
         for i, src in enumerate(todo, start=1):
-            seen = src.get("retrieved_chunk_ids", [])
-            passages = "\n\n".join(chunk_texts.get(cid, "") for cid in seen)
+            # Top-N reranked chunks (best first) — bounded to fit Self-RAG's 4096 context.
+            used = src.get("retrieved_chunk_ids", [])[:top_passages]
+            passages = "\n\n".join(chunk_texts.get(cid, "") for cid in used)
             print(f"[{i}/{len(todo)}] {src['query_id']} ({src.get('query_type')}) ...", flush=True)
-            ans = generate(model_name, build_prompt(src["query"], passages))
+            raw, ans = generate(model_name, src["query"], passages, max_new_tokens=max_new_tokens,
+                                passage_tokens=passage_tokens, repetition_penalty=repetition_penalty)
             row = {
                 "query_id":            src["query_id"],
                 "query_type":          src.get("query_type"),
@@ -154,10 +191,11 @@ def run_generation(model_name: str, limit: int | None):
                 "query":               src["query"],
                 "gold_notes":          src.get("gold_notes", ""),
                 "gold_chunk_ids":      src.get("gold_chunk_ids", []),
-                "retrieved_chunk_ids": seen,                       # identical evidence to our full system
-                "retrieval_hit":       src.get("retrieval_hit"),   # carried over (same passages)
+                "retrieved_chunk_ids": used,                       # the passages ACTUALLY fed (budgeted) — graded against these
+                "retrieval_hit":       src.get("retrieval_hit"),   # carried over from the source file
                 "abstained":           ans.strip() == NO_EVIDENCE, # Self-RAG won't emit it -> ~always False
                 "answer":              ans,
+                "raw_answer":          raw,                        # un-stripped: shows [Retrieval]/[Irrelevant]/support tokens
                 "model":               model_name,
             }
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -194,6 +232,14 @@ def main():
     p.add_argument("--passages", default="answers_gold_47docs_safetynet.jsonl",
                    help="Answers file in eval/ whose retrieved_chunk_ids define the passages fed to "
                         "Self-RAG (e.g. answers_heldout.jsonl to run the held-out set)")
+    p.add_argument("--top-passages", type=int, default=3,
+                   help="Feed only the top-N retrieved chunks (reranked order, best first) to fit "
+                        "Self-RAG's 4096 window")
+    p.add_argument("--passage-tokens", type=int, default=2500,
+                   help="Hard cap on concatenated passage tokens (leaves room to generate inside 4096)")
+    p.add_argument("--max-new-tokens", type=int, default=512)
+    p.add_argument("--repetition-penalty", type=float, default=1.2,
+                   help="Guards 7B greedy-decoding degeneration (repetition loops); applied uniformly")
     args = p.parse_args()
 
     global OUT_PATH, PASSAGES_FILE
@@ -203,7 +249,8 @@ def main():
     if args.metrics_only:
         print_metrics()
     else:
-        run_generation(args.model, args.limit)
+        run_generation(args.model, args.limit, args.top_passages, args.passage_tokens,
+                       args.max_new_tokens, args.repetition_penalty)
         print_metrics()
 
 
