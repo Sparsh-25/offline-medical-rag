@@ -191,10 +191,14 @@ def main():
     p.add_argument("--limit", type=int, default=None, help="First N queries (smoke test)")
     p.add_argument("--metrics-only", action="store_true")
     p.add_argument("--out", default="answers_selfrag.jsonl", help="Output filename in eval/")
+    p.add_argument("--passages", default="answers_gold_47docs_safetynet.jsonl",
+                   help="Answers file in eval/ whose retrieved_chunk_ids define the passages fed to "
+                        "Self-RAG (e.g. answers_heldout.jsonl to run the held-out set)")
     args = p.parse_args()
 
-    global OUT_PATH
+    global OUT_PATH, PASSAGES_FILE
     OUT_PATH = EVAL_DIR / args.out
+    PASSAGES_FILE = EVAL_DIR / args.passages
 
     if args.metrics_only:
         print_metrics()

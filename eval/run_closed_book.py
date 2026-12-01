@@ -174,10 +174,13 @@ def main():
     p.add_argument("--show", action="store_true", help="Print each answer + gold for manual reading")
     p.add_argument("--limit", type=int, default=None, help="Generate only the first N (smoke test)")
     p.add_argument("--out", default="answers_closed_book.jsonl", help="Output filename in eval/")
+    p.add_argument("--gold", default="gold.jsonl",
+                   help="Gold JSONL in eval/ (default gold.jsonl; e.g. heldout.jsonl for the held-out set)")
     args = p.parse_args()
 
-    global OUT_PATH
+    global OUT_PATH, GOLD_PATH
     OUT_PATH = Path(__file__).parent / args.out
+    GOLD_PATH = Path(__file__).parent / args.gold
 
     if args.show:
         show_for_reading()

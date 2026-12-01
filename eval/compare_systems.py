@@ -85,10 +85,14 @@ def grade_file(path: Path, chunk_texts: dict[str, str]) -> dict:
 def main():
     p = argparse.ArgumentParser(description="Side-by-side system comparison graded by verify_answer.")
     p.add_argument("--chunks", default=str(_ROOT / "data" / "chunks" / "chunks.jsonl"))
+    p.add_argument("--systems", nargs="*", default=None,
+                   help="Custom label=filename pairs in eval/ (e.g. ours=answers_heldout.jsonl "
+                        "self-rag=answers_heldout_selfrag.jsonl). Default = the standard gold-set systems.")
     args = p.parse_args()
 
+    sysdefs = [(s.split("=", 1)[0], s.split("=", 1)[1]) for s in args.systems] if args.systems else SYSTEMS
     chunk_texts = load_chunk_texts(Path(args.chunks))
-    present = [(label, EVAL_DIR / fn) for label, fn in SYSTEMS if (EVAL_DIR / fn).exists()]
+    present = [(label, EVAL_DIR / fn) for label, fn in sysdefs if (EVAL_DIR / fn).exists()]
     if not present:
         print("No answer files found yet in eval/. Run the ablation / closed-book / self-rag first.")
         return
