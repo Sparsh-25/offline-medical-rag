@@ -298,6 +298,14 @@
       max-height: 16em; overflow: auto; white-space: pre-wrap; word-wrap: break-word;
     }
     .src.open .snip { display: block; }
+    /* Link to the published paper. Kept outside .src-hd: a link inside a <button> is invalid HTML. */
+    .src-ref { margin: -6px 14px 10px 52px; font-size: 12px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+    .paper-link { color: var(--teal); font-weight: 600; text-decoration: none; white-space: nowrap; }
+    .paper-link:hover { text-decoration: underline; }
+    .no-link { font-style: italic; }
+    .vpapers { margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .vpapers li { overflow-wrap: anywhere; }
+    .vpapers .vp-n { font-family: var(--mono); color: var(--teal); margin-right: 4px; }
     .snip-empty { font-family: var(--sans); color: var(--muted); font-style: italic; }
 
     /* ---- Loading ---- */
@@ -558,6 +566,16 @@
     return { name: words.join(" ") || String(id || "Untitled source"), year };
   }
 
+  // "Journal · 2025 · DOI ↗": where the passage was published. The backend sets s.url only
+  // when the DOI in the metadata is well formed and not known to be truncated.
+  function paperRef(s) {
+    const bits = [s.journal, s.year].filter(Boolean).map(b => escapeHtml(String(b)));
+    const link = s.url
+      ? `<a class="paper-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(s.doi)}">DOI ${escapeHtml(s.doi)} ↗</a>`
+      : `<span class="no-link">no DOI link available</span>`;
+    return [...bits, link].join(" · ");
+  }
+
   // ---------- composer ----------
   function autosize() { qEl.style.height = "auto"; qEl.style.height = Math.min(qEl.scrollHeight, 200) + "px"; }
   function syncSend() { goEl.disabled = busy || !qEl.value.trim(); }
@@ -624,16 +642,18 @@
     let items = "";
     sources.forEach((s, i) => {
       const d = docInfo(s.doc_id);
+      const name = s.title || d.name, year = s.year || d.year;
       const snippet = s.snippet ? escapeHtml(s.snippet) : '<span class="snip-empty">No passage text available.</span>';
       items += `<li class="src" id="${turnId}-src-${i + 1}">` +
         `<button type="button" class="src-hd" aria-expanded="false">` +
           `<span class="src-rank">[${escapeHtml(String(s.rank ?? i + 1))}]</span>` +
           `<span class="src-info">` +
-            `<div class="src-doc">${escapeHtml(d.name)}${d.year ? `<span class="yr">${d.year}</span>` : ""}</div>` +
+            `<div class="src-doc">${escapeHtml(name)}${year ? `<span class="yr">${escapeHtml(String(year))}</span>` : ""}</div>` +
             `<div class="src-sec">§ ${escapeHtml(s.section || "Unlabelled section")}</div>` +
             `<div class="src-id" title="${escapeHtml(s.doc_id)}">${escapeHtml(s.doc_id)}</div>` +
           `</span>${ICON.chev}` +
         `</button>` +
+        `<div class="src-ref">${paperRef(s)}</div>` +
         `<div class="snip">${snippet}</div></li>`;
     });
     return `<aside class="panel refs"><div class="panel-hd">References<span class="tag">${sources.length} passage${sources.length === 1 ? "" : "s"}</span></div>` +
@@ -643,13 +663,22 @@
   // ---------- faithfulness verdicts (Stage 9, computed by the backend) ----------
   const VERDICT_LABEL = { supported: "Supported", not_a_claim: "Not a claim", miscited: "Miscited",
                           ratio_mislabel: "Ratio mislabel", unsupported: "Unsupported" };
+  // The papers behind a claim's [SOURCE n] citations ([SOURCE n] is sources[n-1]).
+  function citedPapers(cited, sources) {
+    const rows = (cited || []).map(n => {
+      const s = sources[n - 1];
+      if (!s) return "";
+      return `<li><span class="vp-n">[${n}]</span>${escapeHtml(s.title || docInfo(s.doc_id).name)} · ${paperRef(s)}</li>`;
+    }).join("");
+    return rows ? `<ul class="vpapers">${rows}</ul>` : "";
+  }
   function verdictTag(claims, flagged) {
     if (!claims.length) return `<span class="tag">${ICON.shield} grounded in corpus</span>`;
     return flagged.length
       ? `<span class="tag warn">${ICON.alert} ${flagged.length} of ${claims.length} claims flagged</span>`
       : `<span class="tag">${ICON.shield} all ${claims.length} claims grounded</span>`;
   }
-  function renderVerdicts(verdicts, nFlagged) {
+  function renderVerdicts(verdicts, nFlagged, sources) {
     if (!verdicts.length) return "";
     let rows = "";
     for (const v of verdicts) {
@@ -658,6 +687,7 @@
       rows += `<li class="claimv ${cls}"><span class="vbadge ${cls}">${escapeHtml(VERDICT_LABEL[v.verdict] || v.verdict.replace(/_/g, " "))}</span>` +
               `<div class="vtext">${escapeHtml(v.claim)}<span class="vcite">${escapeHtml(cite)}</span>` +
               (v.reasons && v.reasons.length ? `<div class="vreason">${escapeHtml(v.reasons.join("; "))}</div>` : "") +
+              citedPapers(v.cited_sources, sources) +
               `</div></li>`;
     }
     return `<details class="verdicts"${nFlagged ? " open" : ""}><summary>${ICON.chev}Faithfulness check` +
@@ -706,7 +736,7 @@
           `<span class="spacer"></span>` +
           `<button type="button" class="ghost-btn copy-btn">${ICON.copy}<span>Copy</span></button>` +
         `</div>` +
-        renderVerdicts(verdicts, flagged.length) +
+        renderVerdicts(verdicts, flagged.length, sources) +
       `</section>` +
       (sources.length ? renderSources(sources, turnId) : "");
 
