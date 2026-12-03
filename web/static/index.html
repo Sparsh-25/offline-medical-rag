@@ -241,8 +241,11 @@
     addUser(query);
     const pending = addPending();
     try {
-      // Relative path so it works under Jupyter's /proxy/<port>/ prefix.
-      const resp = await fetch("ask", {
+      // Build the URL from the page's own path so it works under Jupyter's /proxy/<port> prefix
+      // with or without the trailing slash (the proxy can redirect /proxy/8050/ -> /proxy/8050,
+      // and a bare relative "ask" would then resolve to /proxy/ask).
+      const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+      const resp = await fetch(base + "ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query }),   // single-turn: no history is sent
