@@ -103,3 +103,30 @@ def build_closed_book_messages(query: str, no_think: bool = False) -> list[dict]
         {"role": "system", "content": CLOSED_BOOK_SYSTEM_PROMPT},
         {"role": "user", "content": user},
     ]
+
+
+# --- Naive-RAG baseline (comparison system A) -------------------------------
+# Used only by eval/run_naive_rag.py. The SAME Qwen3-32B and the SAME retrieved passages
+# our full pipeline saw, but a GENERIC "answer from the context" prompt: no grounding rule,
+# no [SOURCE n] citation rule, no abstention sentence, no safety framing. Holding the model
+# and the passages fixed and changing ONLY the prompt isolates what our prompt v1.2 + the
+# retrieval safety-net add — a pure method delta with no model-size confound. This is NOT
+# used in the real pipeline.
+NAIVE_RAG_SYSTEM_PROMPT = """You are a helpful clinical assistant. Use the retrieved context passages
+to answer the user's question. Be concise and clinical."""
+
+
+def build_naive_rag_messages(query: str, passages: list[str], no_think: bool = False) -> list[dict]:
+    """[system, user] messages for the naive-RAG baseline: plain numbered context, generic prompt."""
+    lines = ["Context:"]
+    for i, text in enumerate(passages, start=1):
+        lines.append(f"[{i}] {text}")
+        lines.append("")
+    lines.append(f"Question: {query}")
+    user = "\n".join(lines)
+    if no_think:
+        user += "\n\n/no_think"   # same Qwen3 reasoning-off switch as build_user_message
+    return [
+        {"role": "system", "content": NAIVE_RAG_SYSTEM_PROMPT},
+        {"role": "user", "content": user},
+    ]
