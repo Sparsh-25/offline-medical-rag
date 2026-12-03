@@ -22,9 +22,12 @@ Reproduction choices (state.md 2026-12-02):
     so naive-RAG, Astute RAG, and our pipeline share identical model + identical evidence; only the
     METHOD differs. Qwen3-32B's 8192 window takes the full retrieved set (no top-3 budget — that was only
     Self-RAG's 4096 constraint).
-  * Decoding temperature 0 and max 1024 tokens match the paper; we additionally append Qwen3's /no_think
-    switch and strip <think> blocks, a platform adaptation (the paper used Claude/Gemini), not a change to
-    the method.
+  * Decoding temperature 0 matches the paper. Max output tokens is raised from the paper's 1024 to 2048:
+    Qwen3-32B writes more verbose Step-1/Step-2 consolidation than the paper's Claude/Gemini and otherwise
+    truncates before reaching the Step-3 <ANSWER> tag. This lets the method COMPLETE; it does not change
+    the method. We also append Qwen3's /no_think switch and strip <think> blocks (the paper used
+    Claude/Gemini) — a platform adaptation, not a method change. (has_answer_tag flags any row that still
+    truncates, so a larger --max-tokens can be used if needed.)
   * We do NOT inject our NO_EVIDENCE abstention sentence — Astute RAG is kept faithful; whatever it does
     on the negatives is reported (its negatives' raw output is read by hand, as for Self-RAG).
 
@@ -262,7 +265,10 @@ def main():
                         "Astute RAG (e.g. answers_heldout.jsonl for the held-out set)")
     p.add_argument("--t", type=int, default=1, help="Consolidation iterations (paper default 1)")
     p.add_argument("--m-hat", type=int, default=1, help="Max generated internal passages (paper default 1)")
-    p.add_argument("--max-tokens", type=int, default=1024, help="Max output tokens per call (paper: 1024)")
+    p.add_argument("--max-tokens", type=int, default=2048,
+                   help="Max output tokens per call. Paper uses 1024; raised to 2048 for Qwen3-32B, which "
+                        "writes more verbose Step-1/Step-2 text and otherwise truncates before the Step-3 "
+                        "<ANSWER> tag. Lets the method complete; does not change it.")
     args = p.parse_args()
 
     global OUT_PATH, PASSAGES_FILE
