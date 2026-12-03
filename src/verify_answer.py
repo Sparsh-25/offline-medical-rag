@@ -32,6 +32,7 @@ Usage (produce the labelling sheet the faithfulness eval will need):
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 from pathlib import Path
@@ -141,6 +142,19 @@ def resolve_evidence(cited_sources: list[int], sources_seen: list[str], chunk_te
     return "\n".join(chunk_texts.get(cid, "") for cid in ids)
 
 
+def _row_id(row: dict) -> str:
+    """Answer rows use `query_id` (gold eval) or `id` (demo bank)."""
+    return row.get("query_id") or row.get("id", "")
+
+
+def _seen_ids(row: dict) -> list[str]:
+    """Chunk ids the model saw, in source order — from `retrieved_chunk_ids` (gold eval) or
+    from the `sources` list by rank (demo bank)."""
+    if row.get("retrieved_chunk_ids"):
+        return row["retrieved_chunk_ids"]
+    return [s["chunk_id"] for s in sorted(row.get("sources", []), key=lambda s: s.get("rank", 0))]
+
+
 # --- numeric grounding check (the deterministic primary signal, D69) --------------------
 # Our safety-critical claims are quantitative (HR, %, dose, CI, cost), and this is exactly
 # where NLI is blind. So for every number in a claim we require a matching number in the
@@ -230,46 +244,229 @@ def check_claim_numbers(claim_text: str, evidence_text: str) -> dict:
     return {"n_numbers": len(claim_numbers), "unmatched": unmatched, "grounded": not unmatched}
 
 
+# --- entity / statistic-label check (part 2b, deterministic) -----------------------------
+# The numeric check catches wrong/missing *numbers*. This catches wrong/missing *named
+# terms*: a statistic given the wrong label (the q028 bug: an odds ratio written as a hazard
+# ratio) and drug/trial/gene names the cited source doesn't contain. Both are lexical — no
+# model — so they stay reproducible and explainable.
+
+# Statistic labels, and the full forms we fold into them before matching.
+_STAT_ABBR = ["HR", "OR", "RR", "PFS", "OS", "DFS", "IDFS", "DDFS", "BCSS", "PCR", "ORR"]
+_STAT_FULL = {
+    r"hazard ratios?": "HR", r"odds ratios?": "OR", r"risk ratios?": "RR", r"relative risks?": "RR",
+    r"invasive disease-free survival": "IDFS", r"distant disease-free survival": "DDFS",
+    r"progression-free survival": "PFS", r"overall survival": "OS", r"disease-free survival": "DFS",
+    r"breast cancer-specific survival": "BCSS",
+    r"pathologic(?:al)? complete response": "PCR", r"objective response rates?": "ORR",
+}
+
+
+def _normalize_stats(text: str) -> str:
+    """Rewrite full statistic names to their abbreviations so 'hazard ratio' == 'HR'."""
+    for pattern, abbr in _STAT_FULL.items():
+        text = re.sub(pattern, abbr, text, flags=re.IGNORECASE)
+    return text
+
+
+# A statistic label, then a short gap, then a number: "HR 0.62", "HR of 0.62", "OR = 4.8".
+_STAT_PAIR = re.compile(r"\b(" + "|".join(_STAT_ABBR) + r")\b[^0-9\n]{0,12}?(\$?\d[\d,]*(?:\.\d+)?%?)")
+
+
+def extract_stat_pairs(text: str) -> list[tuple[str, float, str]]:
+    """Return (label, value, raw) for each 'LABEL value' pair, e.g. ('HR', 0.62, '0.62')."""
+    text = _normalize_stats(text)
+    pairs = []
+    for m in _STAT_PAIR.finditer(text):
+        value = _to_value(m.group(2).rstrip(","))
+        if value is not None:
+            pairs.append((m.group(1).upper(), value, m.group(2).rstrip(",")))
+    return pairs
+
+
+# Only the ratio types are mutually exclusive for a given value — a number is an HR or an
+# OR, not both — so only these can be "mislabelled". Endpoints (PFS/OS/pCR) co-occur with a
+# ratio (an "HR for PFS"), so comparing them would false-flag.
+_RATIO = ["HR", "OR", "RR"]
+
+
+def check_stat_labels(claim_text: str, evidence_text: str) -> list[tuple[str, str, list[str]]]:
+    """Flag a ratio the evidence labels as a different ratio type (q028: an OR written as HR).
+
+    Only fires when the claim names exactly one ratio type (HR/OR/RR). For each number in the
+    claim that also appears in the evidence, we read the ratio type sitting next to that value
+    in the evidence; if it's a different ratio type than the claim's, that's a mislabel.
+    A missing value is the numeric check's job, not this one.
+    """
+    claim_ratios = {a for a in _RATIO if re.search(rf"\b{a}\b", _normalize_stats(claim_text))}
+    if len(claim_ratios) != 1:
+        return []
+    claim_label = next(iter(claim_ratios))
+
+    evidence = _normalize_stats(evidence_text)
+    ev_numbers = [(m.start(), _to_value(m.group().rstrip(","))) for m in _NUMBER.finditer(evidence)]
+    mismatches = []
+    for raw, value, places in extract_numbers(claim_text):
+        hits = [pos for pos, v in ev_numbers if v is not None and (round(v, places) == value or v == value)]
+        if not hits:
+            continue
+        near = set()
+        for pos in hits:
+            window = evidence[max(0, pos - 35):pos + 8]
+            near |= {a for a in _RATIO if re.search(rf"\b{a}\b", window)}
+        if near and claim_label not in near:
+            mismatches.append((claim_label, raw, sorted(near)))
+    return mismatches
+
+
+# Named entities we verify are present in the cited evidence. Genes/biomarkers and the
+# corpus's trials are fixed lists (reliable); drugs are caught by their suffixes.
+_GENES = ["BRCA1", "BRCA2", "PIK3CA", "ERBB2", "HER2", "ESR1", "AKT1", "PTEN", "PALB2", "TP53", "PD-L1"]
+_TRIALS = ["KEYNOTE-522", "DESTINY-Breast02", "DESTINY-Breast03", "DESTINY-Breast04", "DESTINY-Breast06",
+           "MONALEESA-2", "MONALEESA-3", "MONALEESA-7", "OlympiA", "OlympiAD", "APHINITY", "KATHERINE",
+           "PEONY", "ASCENT", "IMpassion130", "CLEOPATRA", "EMERALD", "monarchE", "NATALEE", "RxPONDER",
+           "INAVO120", "HER2CLIMB", "SOPHIA", "ExteNET", "TROPiCS-02"]
+_DRUG = re.compile(r"\b([a-z]{4,}(?:mab|ciclib|parib|tinib|lisib|sertib|degib|citabine|rubicin|taxel))\b")
+
+
+def extract_entities(text: str) -> list[str]:
+    """Return the drug/trial/gene entities mentioned in the text (from the known sets)."""
+    found = []
+    low = text.lower()
+    for term in _GENES + _TRIALS:
+        if term.lower() in low:
+            found.append(term)
+    found += sorted(set(_DRUG.findall(low)))
+    return found
+
+
+def check_entities(claim_text: str, evidence_text: str) -> list[str]:
+    """Return claim entities (drug/trial/gene) that do NOT appear in the evidence."""
+    low_ev = evidence_text.lower()
+    return [e for e in extract_entities(claim_text) if e.lower() not in low_ev]
+
+
+# --- combined deterministic verdict (numeric + ratio-label + entity) ---------------------
+
+# Phrases that mark a sentence as a meta/hedge statement rather than a factual claim — the
+# model honestly saying a source lacks something. These shouldn't be grounding-checked (the
+# entity it names is absent *by design*), so they're classified not_a_claim.
+_HEDGE_MARKERS = [
+    "do not contain", "does not contain", "not contain enough information",
+    "not detailed in", "not explicitly stated", "not provided in", "not specified in",
+    "do not provide", "cannot be determined", "sources do not", "is not stated",
+]
+
+
+def verify_claim(claim: dict, cited_evidence: str, full_evidence: str) -> dict:
+    """Combine the deterministic checks into one verdict for a claim.
+
+    Precedence (most to least severe):
+      not_a_claim    — a meta/hedge sentence ("the sources do not contain X"), not a fact
+      unsupported    — a number or entity in no retrieved source at all (possible fabrication)
+      ratio_mislabel — a ratio the cited source labels as a different ratio type (q028-style)
+      miscited       — a number present in another retrieved source but not the cited one
+      supported      — nothing flagged
+    Returns {verdict, reasons}. Non-destructive: it never changes the answer.
+    """
+    low = claim["text"].lower()
+    if any(marker in low for marker in _HEDGE_MARKERS):
+        return {"verdict": "not_a_claim", "reasons": ["meta/hedge statement, not a factual claim"]}
+
+    numbers_cited = check_claim_numbers(claim["text"], cited_evidence)
+    numbers_nowhere = (check_claim_numbers(claim["text"], full_evidence)["unmatched"]
+                       if not numbers_cited["grounded"] else [])
+    entities_nowhere = check_entities(claim["text"], full_evidence)
+    ratio_mismatch = check_stat_labels(claim["text"], cited_evidence)
+
+    reasons = []
+    if numbers_nowhere or entities_nowhere:
+        verdict = "unsupported"
+        if numbers_nowhere:
+            reasons.append(f"numbers in no retrieved source: {numbers_nowhere}")
+        if entities_nowhere:
+            reasons.append(f"entities in no retrieved source: {entities_nowhere}")
+    elif ratio_mismatch:
+        verdict = "ratio_mislabel"
+        reasons.append(f"ratio mislabelled vs cited source: {ratio_mismatch}")
+    elif not numbers_cited["grounded"]:
+        verdict = "miscited"
+        reasons.append(f"numbers in another retrieved source, not the cited one: {numbers_cited['unmatched']}")
+    else:
+        verdict = "supported"
+    return {"verdict": verdict, "reasons": reasons}
+
+
 # --- CLI: build the labelling sheet for the faithfulness eval ---------------------------
 
-def build_labelling_sheet(answers_path: Path, out_path: Path) -> None:
-    """Decompose every answered answerable into claims and write a sheet to hand-label.
+# A focused, reproducible set of ~15 queries to label (all their claims). Chosen to span
+# query types AND include the known-tricky cases so the gold set exercises every verdict:
+#   supported, miscited (q037/q067, flagged by the numeric check), uncited/meta (q101/q104),
+#   OR-written-as-HR (q028), wrong-subgroup figures (q058). Keeps the human effort to ~40
+#   claims instead of all 250 while still measuring precision/recall defensibly.
+CURATED_QIDS = ["q019", "q021", "q028", "q037", "q044", "q047", "q054", "q058",
+                "q059", "q063", "q067", "q068", "q101", "q104", "q106"]
 
-    We only decompose rows that actually answered (abstentions have no claims). Each output
-    row is one claim with blank `label_verdict` / `label_note` fields for a human to fill:
-    the claim-level gold the model A/B (decisions.md D69) will be scored against.
+
+def build_labelling_sheet(answers_path: Path, chunks_path: Path, out_path: Path,
+                          query_ids: list[str] | None = None) -> None:
+    """Write a CSV the group can label in a spreadsheet: one row per claim, cited passage
+    inlined, with a blank `label_verdict` column to fill.
+
+    The cited passage is shown so the labeller doesn't have to look chunks up, and the other
+    retrieved passages are listed briefly so `supported_but_miscited` is checkable. The
+    numeric check's result is shown as a neutral hint, not a pre-filled verdict (the gold
+    must stay independent of the system we're evaluating).
     """
+    wanted = set(query_ids or CURATED_QIDS)
+    chunk_texts = load_chunk_texts(chunks_path)
     rows = [json.loads(l) for l in answers_path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
-    sheet = []
-    n_answers = n_claims = n_uncited = 0
+    out_rows = []
     for row in rows:
+        if row["query_id"] not in wanted:
+            continue
         if row.get("abstained") or row["answer"].strip() == NO_EVIDENCE:
             continue
-        n_answers += 1
+        seen = row.get("retrieved_chunk_ids", [])
         for claim in decompose_claims(row["answer"]):
-            n_claims += 1
-            if not claim["cited_sources"]:
-                n_uncited += 1
-            sheet.append({
+            cited_ev = resolve_evidence(claim["cited_sources"], seen, chunk_texts)
+            numbers = check_claim_numbers(claim["text"], cited_ev)
+            cited_set = set(claim["cited_sources"])
+            others = []
+            for i, cid in enumerate(seen, start=1):
+                if i in cited_set:
+                    continue
+                txt = chunk_texts.get(cid, "")
+                if txt:
+                    doc = cid.rsplit("_chunk_", 1)[0]
+                    others.append(f"[{i}] {doc}: {txt[:150]}")
+            out_rows.append({
                 "query_id":      row["query_id"],
                 "query_type":    row.get("query_type", ""),
                 "claim_index":   claim["claim_index"],
                 "claim_text":    claim["text"],
-                "cited_sources": claim["cited_sources"],
-                "sources_seen":  row.get("retrieved_chunk_ids", []),
-                # fill one: supported_as_cited | supported_but_miscited | unsupported | not_a_claim
-                # (not_a_claim = a meta/hedge sentence, e.g. "X is not detailed in the sources",
-                #  or a non-factual lead-in — excluded from scoring, not counted as a failure)
-                "label_verdict": "",
+                "cited_sources": ",".join(map(str, claim["cited_sources"])) or "(uncited)",
+                "cited_evidence": cited_ev[:1000],
+                "other_retrieved_passages": "  ||  ".join(others)[:1400],
+                "numeric_hint":  ("numbers not in cited: " + ", ".join(numbers["unmatched"]))
+                                 if numbers["unmatched"] else "numbers ok",
+                "label_verdict": "",   # supported_as_cited | supported_but_miscited | unsupported | not_a_claim
                 "label_note":    "",
             })
 
-    out_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in sheet) + "\n", encoding="utf-8")
-    print(f"answers decomposed: {n_answers}")
-    print(f"claims extracted:   {n_claims}  (avg {n_claims / max(n_answers, 1):.1f} per answer)")
-    print(f"uncited claims:     {n_uncited}  ({100 * n_uncited / max(n_claims, 1):.0f}% — flag candidates)")
-    print(f"labelling sheet ->  {out_path}")
+    fields = ["query_id", "query_type", "claim_index", "claim_text", "cited_sources",
+              "cited_evidence", "other_retrieved_passages", "numeric_hint",
+              "label_verdict", "label_note"]
+    with out_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(out_rows)
+
+    print(f"queries in sheet: {len(wanted)}  (curated set)")
+    print(f"claims to label:  {len(out_rows)}")
+    print(f"labelling CSV ->  {out_path}")
+    print("Open in Excel/Google Sheets; fill the label_verdict column with one of:")
+    print("  supported_as_cited | supported_but_miscited | unsupported | not_a_claim")
 
 
 def report_numeric_flags(answers_path: Path, chunks_path: Path) -> None:
@@ -316,19 +513,71 @@ def report_numeric_flags(answers_path: Path, chunks_path: Path) -> None:
         print(f"  {qid} cites {cites or '(uncited)'} | unmatched {unmatched}\n      {text[:110]}")
 
 
+def report_verification(answers_path: Path, chunks_path: Path, out_path: Path | None = None) -> None:
+    """Run the full deterministic verification (numeric + ratio-label + entity) over every
+    answered claim, print a summary + the flagged claims, and optionally save per-claim
+    verdicts to JSONL (which the demo viewer can later show as an explainability panel).
+    """
+    chunk_texts = load_chunk_texts(chunks_path)
+    rows = [json.loads(l) for l in answers_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    verdict_counts = {"supported": 0, "not_a_claim": 0, "miscited": 0, "ratio_mislabel": 0, "unsupported": 0}
+    flagged = []
+    out_rows = []
+    n_claims = 0
+    for row in rows:
+        if row.get("abstained") or row["answer"].strip() == NO_EVIDENCE:
+            continue
+        seen = _seen_ids(row)
+        full_ev = resolve_evidence([], seen, chunk_texts)
+        claim_verdicts = []
+        for claim in decompose_claims(row["answer"]):
+            n_claims += 1
+            cited_ev = resolve_evidence(claim["cited_sources"], seen, chunk_texts)
+            result = verify_claim(claim, cited_ev, full_ev)
+            verdict_counts[result["verdict"]] += 1
+            claim_verdicts.append({"claim": claim["text"], "cited_sources": claim["cited_sources"], **result})
+            if result["verdict"] not in ("supported", "not_a_claim"):
+                flagged.append((_row_id(row), result["verdict"], result["reasons"], claim["text"]))
+        out_rows.append({"id": _row_id(row), "claims": claim_verdicts})
+
+    print(f"\n=== deterministic verification ({n_claims} claims from {len(out_rows)} answers) ===\n")
+    for v in ("supported", "not_a_claim", "miscited", "ratio_mislabel", "unsupported"):
+        print(f"  {v:15s} {verdict_counts[v]}")
+    print(f"\n{len(flagged)} flagged claims:")
+    for qid, verdict, reasons, text in flagged:
+        print(f"  [{verdict}] {qid}: {reasons}\n      {text[:100]}")
+
+    if out_path:
+        out_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in out_rows) + "\n", encoding="utf-8")
+        print(f"\nper-claim verdicts -> {out_path}")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Answer decomposition + numeric grounding check (Stage 9, parts 1-2a).")
+    parser = argparse.ArgumentParser(description="Stage 9 answer verification: decomposition + deterministic grounding checks.")
     parser.add_argument("--answers", required=True, help="Answer JSONL from eval_answers (e.g. eval/answers_gold_47docs_safetynet.jsonl)")
-    parser.add_argument("--out", help="Write the claim labelling sheet to this JSONL")
-    parser.add_argument("--check-numbers", metavar="CHUNKS", help="Run the numeric grounding check using this chunks.jsonl")
+    parser.add_argument("--chunks", help="chunks.jsonl (needed for --verify, --check-numbers, --out)")
+    parser.add_argument("--out", help="Write the claim labelling CSV to this path")
+    parser.add_argument("--check-numbers", action="store_true", help="Run only the numeric grounding check")
+    parser.add_argument("--verify", action="store_true", help="Run the full verification (numeric + ratio-label + entity)")
+    parser.add_argument("--verdicts-out", help="With --verify: also save per-claim verdicts to this JSONL")
     args = parser.parse_args()
 
-    if args.check_numbers:
-        report_numeric_flags(Path(args.answers), Path(args.check_numbers))
+    if args.verify:
+        if not args.chunks:
+            parser.error("--verify needs --chunks")
+        report_verification(Path(args.answers), Path(args.chunks),
+                            Path(args.verdicts_out) if args.verdicts_out else None)
+    elif args.check_numbers:
+        if not args.chunks:
+            parser.error("--check-numbers needs --chunks")
+        report_numeric_flags(Path(args.answers), Path(args.chunks))
     elif args.out:
-        build_labelling_sheet(Path(args.answers), Path(args.out))
+        if not args.chunks:
+            parser.error("--out needs --chunks (to inline the cited passages)")
+        build_labelling_sheet(Path(args.answers), Path(args.chunks), Path(args.out))
     else:
-        parser.error("give --out (build labelling sheet) or --check-numbers CHUNKS (run numeric check)")
+        parser.error("give --verify, --check-numbers, or --out <csv> (all with --chunks)")
 
 
 if __name__ == "__main__":

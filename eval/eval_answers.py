@@ -186,11 +186,15 @@ def main():
     parser.add_argument("--out", default="answers_gold.jsonl",
                         help="Output filename in eval/ (use a different one, e.g. answers_gold_reranked.jsonl, "
                              "to keep the baseline and reranked answers separate for comparison)")
+    parser.add_argument("--gold", default="gold.jsonl",
+                        help="Gold JSONL in eval/ to evaluate against (default gold.jsonl; "
+                             "e.g. heldout.jsonl for the held-out set)")
     args = parser.parse_args()
 
-    # Point every mode (generate / metrics / show) at the chosen output file.
-    global OUT_PATH
+    # Point every mode (generate / metrics / show) at the chosen output + gold files.
+    global OUT_PATH, GOLD_PATH
     OUT_PATH = Path(__file__).parent / args.out
+    GOLD_PATH = Path(__file__).parent / args.gold
 
     if args.show:
         show_for_reading()

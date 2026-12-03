@@ -1,0 +1,136 @@
+===========================================================================
+GPU-DAY RUN CHECKLIST  —  ablation ladder + retrieval recall + faithfulness
+Offline Oncology RAG Agent
+Prepared: 2026-11-30 (run on the box tomorrow)
+===========================================================================
+
+GOAL FOR THE DAY
+----------------
+Produce the fair, apples-to-apples numeric result: an ABLATION LADDER on our
+own gold set, where every rung uses the same prompt and the same model and
+differs only in retrieval. Two of the four rungs already exist, so the GPU work
+is small (about 30 minutes of generation).
+
+Already done (reused, NOT regenerated):
+    hybrid+rerank        -> eval/answers_gold_47docs.jsonl           95/100
+    hybrid+rerank+net    -> eval/answers_gold_47docs_safetynet.jsonl 98/100
+Missing (generated tomorrow):
+    dense                -> dense retrieval only
+    hybrid               -> dense + BM25, no reranker (plain-RAG baseline)
+    closed-book          -> no retrieval, model's own knowledge (the floor rung)
+
+
+RUN IN THIS ORDER
+-----------------
+All commands from the project root, on the box, in the environment that has
+llama-cpp + the GGUF model.
+
+[ ] 0. Smoke test (about 1 min) — confirms the pipeline runs before the real run:
+        python -m eval.run_ablation --limit 3
+    Expect: it generates 3 answers for 'dense' and 3 for 'hybrid', skips the two
+    complete rungs, prints a small table. If this works, continue.
+    (The --limit files are partial; delete them before the full run:
+        rm -f eval/answers_ablation_dense.jsonl eval/answers_ablation_hybrid.jsonl )
+
+[ ] 1. Full ablation generation (about 30 min: ~15 min each for dense + hybrid):
+        python -m eval.run_ablation
+    It generates the two missing rungs, reuses the two existing ones, then prints
+    the ABLATION LADDER table (answered / refused / retrieval-support per rung).
+    It is resumable: if the session drops, just run it again.
+
+[ ] 1b. Closed-book baseline — the floor rung (about 15 min, GPU):
+        python -m eval.run_closed_book --limit 3     # smoke test first (~1 min)
+        rm -f eval/answers_closed_book.jsonl          # drop the partial smoke file
+        python -m eval.run_closed_book                # full run, then prints its own table line
+    Same model, NO retrieval, own knowledge. Resumable (append mode). The headline it
+    prints is how many NEGATIVES it answered instead of refusing -> the safety gap the
+    grounded system closes. It slots under the ablation ladder as the "closed-book" row.
+    Read a few by hand with:  python -m eval.run_closed_book --show
+
+[ ] 2. Retrieval recall@k — NO generation, fast (about 2-5 min each, needs the
+    retrieval models but not the 32B):
+        python -m eval.eval_retrieval --mode dense
+        python -m eval.eval_retrieval --mode hybrid
+        python -m eval.compare_rerankers
+    These give R@1/3/5/10 for dense, hybrid, and hybrid+reranker. The headline
+    pair is already known (hybrid R@5 0.665 -> +reranker R@5 0.813); this records
+    the full ladder.
+
+[ ] 3. Faithfulness per rung — NO GPU, fast (deterministic check, pure text):
+        python -m src.verify_answer --answers eval/answers_ablation_dense.jsonl           --chunks data/chunks/chunks.jsonl --verify --verdicts-out eval/verdicts_ablation_dense.jsonl
+        python -m src.verify_answer --answers eval/answers_ablation_hybrid.jsonl          --chunks data/chunks/chunks.jsonl --verify --verdicts-out eval/verdicts_ablation_hybrid.jsonl
+        python -m src.verify_answer --answers eval/answers_gold_47docs.jsonl              --chunks data/chunks/chunks.jsonl --verify --verdicts-out eval/verdicts_ablation_hybrid_rerank.jsonl
+        python -m src.verify_answer --answers eval/answers_gold_47docs_safetynet.jsonl    --chunks data/chunks/chunks.jsonl --verify --verdicts-out eval/verdicts_ablation_hybrid_rerank_net.jsonl
+    (run_ablation also prints these commands at the end.)
+
+[ ] 4. Re-print the final table any time without running anything:
+        python -m eval.run_ablation --table-only
+
+
+WHAT YOU WILL HAVE AFTER
+------------------------
+  - ABLATION LADDER table: answered + refused + retrieval-support for
+    dense -> hybrid -> +reranker -> +safety-net. Shows each retrieval component
+    earning its place. THIS is the paper's numeric comparison (fair: same
+    questions, same corpus, same model).
+  - Retrieval recall@k ladder (R@1/3/5/10) for the same four stages.
+  - Faithfulness verdict counts per rung.
+Save all of eval/answers_ablation_*.jsonl and eval/verdicts_ablation_*.jsonl
+to the project (the box wipes on close).
+
+
+SAFETY NOTES
+------------
+  - run_ablation.py patches config.yaml per variant and ALWAYS restores it from
+    a byte-exact backup, so your comments/formatting are untouched.
+  - If the process is force-killed mid-run and config.yaml looks reformatted:
+        git checkout config.yaml
+  - Nothing here calls any external service; all of it is offline.
+
+
+===========================================================================
+BENCHMARK APPROACH  —  and why we do NOT run an external MCQ benchmark
+===========================================================================
+Be ready to defend this in the viva; it is a strength, not a gap.
+
+Our numeric benchmark IS the ablation ladder above, on our own gold set. That
+is the fair comparison, because every rung runs on identical questions, the
+same corpus, and the same model, so any difference is caused only by the
+component we changed. Quoting another paper's accuracy on MedQA next to our
+number would be dishonest (different questions, different corpus, different
+task).
+
+Why we cannot just run a public benchmark (MIRAGE / MedQA / MedMCQA / PubMedQA)
+through our system:
+  1. Corpus scope. Our corpus is breast cancer only. A broad medical benchmark
+     asks about all of medicine, so the answers are not in our corpus and our
+     system would correctly abstain on almost everything, producing a
+     meaningless low score. That measures corpus breadth, not system quality.
+  2. Task format. Those benchmarks are multiple-choice or yes/no. Our system is
+     open-ended and is built to abstain, so it does not pick A/B/C/D. Scoring it
+     as multiple-choice would not reflect what it does.
+
+What an external anchor WOULD require (future work, needs a bigger corpus):
+  - Expand the corpus beyond breast cancer, then filter a public benchmark to
+    the oncology slice the corpus can answer (e.g., oncology items of BioASQ, or
+    a long-form set like MedLFQA/K-QA), and report on that slice only, with an
+    explicit "small scope-matched subset" caveat.
+  - Until the corpus is expanded, this is not a fair run, so we do not claim it.
+
+Precedent that building our own gold set is standard, not a weakness:
+  OLAPH built MedLFQA; SentryLine built ASCOBench; domain RAG papers routinely
+  build their own evaluation set because no public one fits their corpus. We do
+  the same and are transparent about how our gold set was built and about corpus
+  breadth as a stated limitation.
+
+Closed-book baseline (BUILT — eval/run_closed_book.py, step 1b above):
+  The LLM answering with NO retrieved sources, from its own knowledge. It is the
+  floor rung of the ladder. One thing IS auto-measured and it is not tautological:
+  how many of the NEGATIVES (questions the corpus cannot support) it answers instead
+  of refusing -> the safety gap the grounded system closes. Answer correctness on
+  the answerables is read by hand (--show), same honesty rule as eval_answers.py.
+  Its faithfulness is deliberately NOT run through src.verify_answer: closed-book
+  cites no sources, so the check has nothing to verify against and would flag
+  everything unsupported -- a tautological number we do not report. The faithfulness
+  comparison stays within the retrieval rungs (step 3).
+===========================================================================
