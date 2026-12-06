@@ -4,18 +4,33 @@ requests>=2.33.1
 PyYAML>=6.0.3
 certifi>=2026.0.0
 Pillow>=10.4.0
-groq>=1.1.0
+groq>=1.1.0                    # optional: only if config.yaml api.llm_backend is "groq" (default is local llamacpp)
 
 # ── embed.py dependencies ─────────────────────────────────────────
-sentence-transformers>=3.0.0   # BGE / SBERT embeddings
-faiss-cpu>=1.8.0               # FAISS HNSW dense index (use faiss-gpu on CUDA machines)
+sentence-transformers>=3.0.0   # embedding loader (MedCPT encoders, comparison models)
+faiss-cpu>=1.8.0               # FAISS IndexFlatIP dense index
 rank-bm25>=0.2.2               # BM25 sparse index
 numpy>=1.26.0                  # numerical array ops
 
 # ── chunk.py dependencies ─────────────────────────────────────────
-transformers>=4.40.0           # real BGE tokenizer for count_tokens() — previously only a
+transformers>=4.40.0           # MedCPT tokenizer for count_tokens(); Self-RAG baseline — previously only a
                                 # transitive dependency via sentence-transformers; now imported
-                                # directly, so pinned explicitly (decisions.md D17 Fix 4)
+                                # directly, so pinned explicitly
+
+# ── extract.py / caption.py ───────────────────────────────────────
+docling>=2.85.0                # PDF → structured markdown
+pydantic>=2.0                  # caption.py output schema
+
+# ── rerank.py / retrieve.py / Self-RAG baseline ───────────────────
+torch>=2.0                     # cross-encoder reranker, MedCPT query encoder (CUDA build on the GPU box)
+
+# ── web/app.py (live chat UI) ─────────────────────────────────────
+flask>=3.0
+
+# ── answer.py / meta_builder.py (Qwen3-32B GGUF) ──────────────────
+# llama-cpp-python is deliberately NOT a pinned requirement: a plain pip install gives a CPU-only build,
+# and once installed, pip would not rebuild it with CUDA. On the GPU box (H100 = arch 90), build it explicitly:
+#   CMAKE_ARGS="-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=90" pip install --no-cache-dir llama-cpp-python
 
 # google-genai>=0.1.0   # optional — only if switching to Gemini backend
 # For local inference (Tier 2+): install Ollama separately
