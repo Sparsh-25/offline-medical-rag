@@ -15,7 +15,7 @@ API, so there is no CORS or cross-origin setup.
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m web.app     # default port 8050
 
 Then open http://<box-ip>:8050/ in a browser. The UI is a single-turn chat: each question is
-answered independently, and every answer carries its sources plus the Stage 9 per-claim faithfulness verdicts (decisions.md D70).
+answered independently, and every answer carries its sources plus the Stage 9 per-claim faithfulness verdicts.
 """
 
 from __future__ import annotations
@@ -111,7 +111,7 @@ def ask():
 
     started = time.time()
     # Single-turn by design: each question is answered on its own, no chat history is used
-    # (follow-up rewriting would need its own evaluation before it is safe — decisions.md D70).
+    # (follow-up rewriting would need its own evaluation before it is safe).
     result = answer(query)   # retrieve -> rerank -> safety-net -> Qwen3-32B (config.yaml)
 
     result["abstained"] = result["answer"].strip() == NO_EVIDENCE

@@ -6,8 +6,7 @@ Pipeline position:
 
 Two pieces:
   * SYSTEM_PROMPT — the rules the model must follow, locked at v1.2 (chosen through the
-    model comparison; see decisions.md D60 and the version history in
-    eval/answer_harness.py).
+    model comparison; the version history is in eval/answer_harness.py).
   * build_messages() — turns a query plus the chunks returned by retrieve.py into the
     [system, user] message list the LLM is called with.
 
@@ -68,7 +67,7 @@ def build_user_message(query: str, chunks: list[dict], no_think: bool = False) -
     text = "\n".join(lines)
     if no_think:
         # Qwen3 defaults to a "thinking" mode that emits a long reasoning block and
-        # eats the answer's token budget. "/no_think" turns it off (decisions.md D60).
+        # eats the answer's token budget. "/no_think" turns it off.
         text += "\n\n/no_think"
     return text
 

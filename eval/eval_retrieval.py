@@ -6,21 +6,20 @@ Metrics
 For answerable queries (99 of 109 gold entries):
   Recall@k (k=1,3,5,10) — fraction of relevant_chunk_ids found in the top-k
     results. For multi-hop entries with more than one relevant_chunk_id,
-    this is the *fraction* found, not a binary hit/miss (see decisions.md
-    D32 for why — a jointly-needed chunk set is only half-answered if only
-    one of two chunks is retrieved).
+    this is the *fraction* found, not a binary hit/miss (a jointly-needed
+    chunk set is only half-answered if only one of two chunks is retrieved).
   MRR — reciprocal rank of the first relevant chunk found, 0 if none of the
     top EVAL_TOP_K results are relevant.
 
 For unanswerable queries (10 of 109 gold entries):
   Top-1 score only. Dense mode's score is cosine similarity (0-1,
   comparable to the existing 0.5 "confident match" threshold from
-  verify.py / decisions.md D23). RRF and hybrid scores are NOT on a
+  verify.py). RRF and hybrid scores are NOT on a
   comparable absolute scale (RRF produces small rank-based fractions;
   hybrid is normalised per-query, not globally) — this script reports
   them anyway for reference, but only dense mode's numbers are usable for
   the existing threshold. Full threshold recalibration is a separate,
-  not-yet-done task (decisions.md D24).
+  not-yet-done task.
 
 Usage
 ─────
@@ -31,14 +30,13 @@ Usage
     python -m eval.eval_retrieval --candidate-pool 50
     python -m eval.eval_retrieval --max-per-doc 5
     python -m eval.eval_retrieval --by-type               # break down recall/MRR by query_type
-    python -m eval.eval_retrieval --sweep rrf_k            # one-at-a-time parameter sweep, see decisions.md D42
+    python -m eval.eval_retrieval --sweep rrf_k            # one-at-a-time parameter sweep
     python -m eval.eval_retrieval --sweep hybrid_alpha
     python -m eval.eval_retrieval --sweep candidate_pool
     python -m eval.eval_retrieval --sweep max_per_doc
 
-    # Compare a candidate embedding model instead of the live BGE-base index
-    # (index built by one of eval/compare-embedding-models/<model>/build_index.py
-    # — see decisions.md D46):
+    # Compare a candidate embedding model instead of the live index
+    # (index built by one of eval/compare-embedding-models/<model>/build_index.py):
     python -m eval.eval_retrieval --sweep max_per_doc \
         --embedding-model "NeuML/pubmedbert-base-embeddings" \
         --index-dir "eval/compare-embedding-models/pubmedbert/index"
@@ -57,8 +55,7 @@ GOLD_PATH = Path(__file__).parent / "gold.jsonl"
 EVAL_TOP_K = 10  # depth searched for recall@10/MRR — deeper than the default top_k=5
                  # so a "just outside the returned window" near-miss is still visible
 
-# One-at-a-time sweep values and the modes each applies to — see decisions.md
-# D42 for why these specific values were chosen, not others.
+# One-at-a-time sweep values and the modes each applies to.
 SWEEP_VALUES = {
     "rrf_k":          {"values": [10, 30, 60, 100],       "modes": ["rrf"]},
     "hybrid_alpha":   {"values": [0.0, 0.25, 0.5, 0.75, 1.0], "modes": ["hybrid"]},
@@ -83,7 +80,7 @@ def evaluate_answerable(entries: list[dict], retrieve_fn=retrieve, **retrieve_kw
     loading, so eval/compare-embedding-models/medcpt/eval_medcpt.py passes its
     own retrieve_fn here instead — same call shape (query, top_k=..., **kwargs),
     so this evaluation loop doesn't need to know or care which embedding
-    architecture is behind it. See decisions.md D46/D53.
+    architecture is behind it.
     """
     per_query = []
     for e in entries:
@@ -177,7 +174,7 @@ def main() -> None:
     parser.add_argument("--sweep", choices=list(SWEEP_VALUES.keys()), default=None)
     parser.add_argument("--embedding-model", default=None,
                          help="Override embedding.model from config.yaml — used to test a candidate "
-                              "embedding model (decisions.md D46) instead of the live BGE-base one.")
+                              "embedding model instead of the live index.")
     parser.add_argument("--index-dir", type=Path, default=None,
                          help="Directory holding a candidate model's faiss.index + id_map.json, built "
                               "by eval/compare-embedding-models/<model>/build_index.py. BM25 and "
@@ -196,8 +193,8 @@ def main() -> None:
     modes = list(VALID_MODES) if args.mode == "all" else [args.mode]
 
     # EMB_CFG["model"] is a plain string for "symmetric" architecture, or a
-    # {"query": ..., "article": ...} dict for "asymmetric" (e.g. MedCPT) — see
-    # decisions.md D53/D56. --embedding-model always implies symmetric.
+    # {"query": ..., "article": ...} dict for "asymmetric" (e.g. MedCPT).
+    # --embedding-model always implies symmetric.
     model_label = args.embedding_model or EMB_CFG["model"]
     print(f"eval/gold.jsonl: {len(answerable)} answerable, {len(unanswerable)} unanswerable  "
           f"(top_k={EVAL_TOP_K}, candidate_pool={args.candidate_pool}, max_per_doc={args.max_per_doc}, "

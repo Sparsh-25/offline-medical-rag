@@ -43,7 +43,7 @@ import yaml
 # NOTE: sentence_transformers is imported lazily inside load_indexes() (symmetric
 # branch only). The asymmetric/MedCPT path uses raw transformers instead, so the
 # GPU box can run retrieval without installing sentence-transformers (which pulls a
-# torch build and risks breaking the box's pinned torch — see decisions.md D59).
+# torch build and risks breaking the box's pinned torch).
 
 # ── Config ─────────────────────────────────────────────────────────────────
 _ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +77,7 @@ class Indexes:
     faiss_index:  faiss.Index
     bm25:         object
     bm25_id_map:  dict[int, str]    # BM25 row position -> chunk_id
-    architecture: str = "symmetric"                    # "symmetric" | "asymmetric" — decisions.md D53/D56
+    architecture: str = "symmetric"                    # "symmetric" | "asymmetric"
     model:           Optional[object] = None                # symmetric case: a SentenceTransformer (lazy-imported)
     query_model:     Optional[object] = None                # asymmetric case: transformers.AutoModel (query side)
     query_tokenizer: Optional[object] = None                # asymmetric case: matching tokenizer
@@ -94,7 +94,7 @@ def load_indexes(embedding_model: Optional[str] = None, index_dir: Optional[Path
     embedding_model / index_dir let eval/eval_retrieval.py point this at a
     *symmetric* candidate embedding model's own faiss.index + id_map.json (built
     by one of the eval/compare-embedding-models/<model>/build_index.py scripts)
-    instead of the live index — see decisions.md D46. Passing embedding_model
+    instead of the live index. Passing embedding_model
     always means "symmetric", since that's the only shape these overrides were
     built for; the live config's own architecture (symmetric or asymmetric) is
     used whenever no override is given. BM25 and chunk_map.json are always read
@@ -135,9 +135,9 @@ def load_indexes(embedding_model: Optional[str] = None, index_dir: Optional[Path
     else:
         # Asymmetric dual-encoder (e.g. MedCPT): queries go through the
         # Query-Encoder here; chunks were embedded with the *different*
-        # Article-Encoder at index-build time (src/embed.py) — see
-        # decisions.md D53/D56. No sentence-transformers support for either
-        # half, hence raw transformers + manual [CLS]-token pooling below.
+        # Article-Encoder at index-build time (src/embed.py). No
+        # sentence-transformers support for either half, hence raw
+        # transformers + manual [CLS]-token pooling below.
         from transformers import AutoModel, AutoTokenizer
         query_tokenizer = AutoTokenizer.from_pretrained(model_id)
         query_model     = AutoModel.from_pretrained(model_id)
@@ -194,10 +194,10 @@ def reciprocal_rank_fusion(
     for results in (dense_results, sparse_results):
         for rank, (chunk_id, _) in enumerate(results):
             fused_scores[chunk_id] = fused_scores.get(chunk_id, 0.0) + 1.0 / (k + rank + 1)
-    # Tie-break by chunk_id so tied scores sort the same way on every run — see
-    # decisions.md D47 for why this matters (weighted_score_fusion below had a
-    # real non-determinism bug from an unordered tie-break; this mirrors the fix
-    # here too, even though plain dict/list iteration made this function safe).
+    # Tie-break by chunk_id so tied scores sort the same way on every run.
+    # weighted_score_fusion below had a real non-determinism bug from an
+    # unordered tie-break; this mirrors the fix here too, even though plain
+    # dict/list iteration made this function safe.
     return sorted(fused_scores.items(), key=lambda pair: (-pair[1], pair[0]))
 
 
@@ -221,9 +221,9 @@ def weighted_score_fusion(
     # sorted(), not the raw set union: `a | b` on string keys iterates in an order
     # that depends on Python's per-process hash seed (randomised by default), so
     # ties in fused_scores below broke differently across separate runs of the
-    # exact same query — a real non-determinism bug found while comparing
-    # embedding models (decisions.md D47). Sorting here makes iteration order
-    # fixed regardless of hash seed.
+    # exact same query, a real non-determinism bug found while comparing
+    # embedding models. Sorting here makes iteration order fixed regardless
+    # of hash seed.
     all_chunk_ids = sorted(dense_norm.keys() | sparse_norm.keys())
 
     fused_scores = {
@@ -280,12 +280,11 @@ def retrieve(
 
     rrf_k and hybrid_alpha are exposed here (not just as module constants)
     so eval/eval_retrieval.py can sweep them per-call without touching
-    config.yaml — see decisions.md D40 for why those defaults were never
-    validated in the first place.
+    config.yaml.
 
     embedding_model and index_dir let eval/eval_retrieval.py run the same
     sweep against a candidate embedding model's own index instead of the
-    live BGE-base one — see decisions.md D46.
+    live one.
 
     Each returned chunk is the full chunk_map.json record plus two extra
     keys: "score" (the ranking score — not comparable across modes) and

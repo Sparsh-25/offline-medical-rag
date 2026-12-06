@@ -6,8 +6,7 @@ it's an ASYMMETRIC dual-encoder, not a single symmetric SentenceTransformer mode
 Chunks (this script) are embedded with the Article-Encoder; queries (see
 eval_medcpt.py) are embedded with a *different* model, the Query-Encoder. Both
 map into the same 768-dim space, so they're still comparable via cosine
-similarity — see decisions.md D46 for why this needs different code from the
-other three candidates.
+similarity. This needs different code from the other three candidates.
 
 Two deliberate choices, not just following the model card verbatim:
   1. The Article-Encoder expects [title, text] PAIRS (it was trained on PubMed
@@ -88,7 +87,7 @@ def main() -> None:
     embeddings = embed_articles(pairs, model, tokenizer)
     print(f"Encoded {len(pairs):,} chunks in {time.time() - t0:.1f}s  (dim={embeddings.shape[1]})")
 
-    # Same index type as the live corpus (IndexFlatIP, exact search — decisions.md D22)
+    # Same index type as the live corpus (IndexFlatIP, exact search)
     index = faiss.IndexFlatIP(embeddings.shape[1])
     index.add(embeddings.astype(np.float32))
     faiss.write_index(index, str(FAISS_PATH))

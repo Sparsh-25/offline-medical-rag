@@ -10,8 +10,7 @@ rerank that pool, and keep the best few for the LLM.
 All four rerankers we compare are sequence-classification cross-encoders (they output a
 single relevance score per pair), so ONE code path loads any of them via plain
 transformers. We avoid sentence-transformers on purpose: the GPU box doesn't install it,
-to protect its pinned torch build (see decisions.md D59). See decisions.md D66 for why
-these four models.
+to protect its pinned torch build.
 
     from src.rerank import load_reranker, rerank
     scorer = load_reranker("medcpt")
@@ -21,15 +20,15 @@ these four models.
 from __future__ import annotations
 
 # Short name -> (HuggingFace model id, max input tokens for the query+chunk pair).
-# Two medical? No — only MedCPT is a real off-the-shelf medical cross-encoder; the
-# other three are general (see D66).
+# Two medical? No, only MedCPT is a real off-the-shelf medical cross-encoder; the
+# other three are general.
 #
 # max_length is each model's REAL capacity, not a fixed 512. Our chunks reach ~500
 # tokens (p90=499), so a 512-limited model must clip the tail of a long chunk once the
-# query is added — we truncate 'only_second' below so the query is always kept intact
+# query is added, we truncate 'only_second' below so the query is always kept intact
 # and only the chunk tail is ever cut. bge-v2-m3 supports long inputs, so we give it
 # room to read the whole chunk+query with no truncation. Each model is compared at the
-# capacity it would actually run with — that is the fair comparison (D66).
+# capacity it would actually run with, which is the fair comparison.
 RERANKERS = {
     "medcpt":    ("ncbi/MedCPT-Cross-Encoder", 512),           # BERT — hard 512 limit
     "bge-v2-m3": ("BAAI/bge-reranker-v2-m3", 1024),            # supports 8192; 1024 fits chunk+query whole
@@ -57,7 +56,7 @@ def load_reranker(name: str):
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     # use_safetensors=True forces the .safetensors weights and skips torch.load, which
     # the box's pinned torch (<2.6) refuses over CVE-2025-32434. All four rerankers ship
-    # safetensors, so this loads everywhere without upgrading torch (see decisions.md D59).
+    # safetensors, so this loads everywhere without upgrading torch.
     model = AutoModelForSequenceClassification.from_pretrained(model_id, use_safetensors=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device).eval()

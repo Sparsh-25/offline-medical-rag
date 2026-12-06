@@ -199,7 +199,7 @@ def subsplit(body: str, max_tokens: int) -> list[str]:
 # figure caption sharing a chunk with surrounding prose (the normal case —
 # most sections aren't big enough to trigger subsplit()) gets mistyped
 # "prose" even though the figure's full caption is right there in the
-# middle of it (decisions.md D17 Fix 6 / "Task 6"). Fix: pull each figure's
+# middle of it. Fix: pull each figure's
 # block out as its own chunk, unconditionally, before any size-based
 # splitting happens — so the caption is never diluted by unrelated prose,
 # and the prose is never diluted by the caption.
@@ -319,9 +319,9 @@ def chunk_document(doc_id: str) -> list[Chunk]:
         for seg_text, is_figure in _split_out_figures(body, figure_blocks):
 
             # VLM-generated figure captions are excluded from the corpus for
-            # now (decisions.md D14/D30/D33/D34/D35 — confirmed fabrications
-            # found in multiple documents). Dropped here, not merged back
-            # into prose, so the fabricated text isn't just relabeled.
+            # now (confirmed fabrications were found in multiple documents).
+            # Dropped here, not merged back into prose, so the fabricated text
+            # isn't just relabeled.
             if is_figure and not cfg["chunking"].get("include_figure_captions", True):
                 continue
 

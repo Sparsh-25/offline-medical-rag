@@ -8,8 +8,7 @@ What this script does
 ─────────────────────
 1. Reads  data/chunks/chunks.jsonl  produced by chunk.py.
 2. Dense path:
-   • Batch-encodes chunk_text with the model set in config.yaml → embedding.model
-     (currently BAAI/bge-m3 — see decisions.md D52 for why, D22 for index type).
+   • Batch-encodes chunk_text with the model set in config.yaml → embedding.model.
    • Applies the BGE instruction prefix for passage encoding.
    • Builds a FAISS HNSW32 index (cosine similarity via inner-product on
      unit-normalised vectors).
@@ -88,7 +87,7 @@ _ROOT = Path(__file__).resolve().parent.parent   # project root
 cfg = yaml.safe_load((_ROOT / "config.yaml").read_text())
 
 EMB_CFG      = cfg["embedding"]
-ARCHITECTURE = EMB_CFG.get("architecture", "symmetric")  # "symmetric" | "asymmetric" — decisions.md D53/D56
+ARCHITECTURE = EMB_CFG.get("architecture", "symmetric")  # "symmetric" | "asymmetric"
 MODEL_ID     = EMB_CFG["model"] if ARCHITECTURE == "symmetric" else None  # a string for symmetric;
                                                                             # asymmetric reads model.article directly
 BATCH_SZ  = int(EMB_CFG["batch_size"])
@@ -108,11 +107,10 @@ BGE_PASSAGE_PREFIX = ""   # BGE encodes passages WITHOUT the instruction prefix
 # FAISS HNSW construction/search params — tune for speed vs recall trade-off
 HNSW_M = 32          # neighbours per node; 32 is a good default
 HNSW_EF_CONSTRUCTION = 200
-HNSW_EF_SEARCH = 64  # was previously unset (FAISS default 16) — a live recall
-                     # bug flagged in decisions.md D4, fixed here regardless
-                     # of which index type D22's comparison ultimately picks
+HNSW_EF_SEARCH = 64  # was previously unset (FAISS default 16), a live recall
+                     # bug, fixed here regardless of which index type is picked
 
-INDEX_TYPE = EMB_CFG.get("index_type", "hnsw")  # "flat" | "hnsw" — decisions.md D4/D22
+INDEX_TYPE = EMB_CFG.get("index_type", "hnsw")  # "flat" | "hnsw"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -197,7 +195,7 @@ def _encode_asymmetric(chunks: list[dict]) -> np.ndarray:
     state and L2-normalised by hand — this model has no sentence-transformers
     support and no built-in normalisation. Mirrors
     eval/compare-embedding-models/medcpt/build_index.py, the working prototype
-    this was promoted from — see decisions.md D53/D56 for the full rationale.
+    this was promoted from.
     """
     torch = _require("torch", "torch")
     tf    = _require("transformers", "transformers")
@@ -244,7 +242,7 @@ def build_dense_index(
     "asymmetric" (see _encode_symmetric / _encode_asymmetric above).
 
     Index type: "flat" (IndexFlatIP, exact) or "hnsw" (IndexHNSWFlat,
-    approximate) per `index_type` — see decisions.md D4/D22 for the choice.
+    approximate) per `index_type`.
     Vectors are L2-normalised before insertion so IP == cosine similarity.
     """
     if index_type not in ("flat", "hnsw"):

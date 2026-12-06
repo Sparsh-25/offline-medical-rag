@@ -39,16 +39,15 @@ chunking:
   min_chunk_tokens: 80
   max_chunk_tokens: 512
   overlap_tokens:   0
-  # VLM-generated figure captions are excluded from the corpus for now — 5
-  # confirmed/likely fabrications found across 4 documents (decisions.md
-  # D14/D30/D33/D34/D35), no resolution yet on the VLM model choice (D7) or
-  # grounding-check gap. Flip back to true once that's resolved.
+  # VLM-generated figure captions are excluded from the corpus for now: 5
+  # confirmed/likely fabrications were found across 4 documents, and the VLM
+  # grounding-check gap is unresolved. Flip back to true once that is fixed.
   include_figure_captions: false
 
 embedding:
   # "symmetric" (default): one model embeds both queries and chunks (e.g. BAAI/bge-m3).
-  # "asymmetric": separate query/article encoders, e.g. MedCPT — chosen 2026-08-14
-  # over BGE-base/PubMedBERT/BGE-M3, see decisions.md D53/D55/D56.
+  # "asymmetric": separate query/article encoders, e.g. MedCPT, chosen
+  # over BGE-base, PubMedBERT, and BGE-M3.
   architecture: asymmetric
   model:
     query:   ncbi/MedCPT-Query-Encoder
@@ -57,32 +56,30 @@ embedding:
   # for how to reproduce this exact config: `model: BAAI/bge-m3`, no `architecture` line needed)
   batch_size: 32
   device:     cpu
-  index_type: flat   # "flat" (IndexFlatIP, exact) | "hnsw" (IndexHNSWFlat, approximate) — see decisions.md D4/D22
+  index_type: flat   # "flat" (IndexFlatIP, exact) | "hnsw" (IndexHNSWFlat, approximate)
 
 recency:
   baseline_year: 2015                 # weight 0.5 at or before this
   peak_year:     2024                 # weight 1.0 at or after this
 
 retrieval:
-  mode:           hybrid  # "dense" | "hybrid" (weighted score fusion) | "rrf" (rank fusion) — see decisions.md D45
+  mode:           hybrid  # "dense" | "hybrid" (weighted score fusion) | "rrf" (rank fusion)
   top_k:          5       # final results returned to the caller
-  candidate_pool: 50      # how many results each of dense/sparse pulls before fusion — raised
-                           # from 20 for MedCPT specifically, see decisions.md D53/D55/D56
+  candidate_pool: 50      # how many results each of dense/sparse pulls before fusion;
+                           # raised from 20 for MedCPT specifically
   rrf_k:          60      # RRF's rank-damping constant
   hybrid_alpha:   0.5     # "hybrid" mode weight on dense score; sparse gets (1 - hybrid_alpha)
-  max_per_doc:    5       # diversity cap — see decisions.md D44 (loosened from 2: recall/diversity tradeoff)
-  confidence_threshold: 0.647   # dense-mode cosine similarity "confident match" cutoff — see
-                                 # decisions.md D57 for the 4-tier calibration this came from (the
-                                 # lowest score among content-verified "partial/borderline" matches).
-                                 # Diagnostic use only (src/verify.py) — NOT wired into answer-time
-                                 # abstention logic yet; Tier 2 (generic oncology queries) showed this
-                                 # value still lets some genuinely-wrong matches through.
+  max_per_doc:    5       # diversity cap (loosened from 2: recall/diversity tradeoff)
+  confidence_threshold: 0.647   # dense-mode cosine similarity "confident match" cutoff, from a
+                                 # 4-tier calibration (the lowest score among content-verified
+                                 # "partial/borderline" matches). Diagnostic use only (src/verify.py),
+                                 # NOT wired into answer-time abstention logic yet; generic oncology
+                                 # queries showed this value still lets some wrong matches through.
 
 reranker:
   # Cross-encoder second stage: reorders the retrieval candidate pool so the best
-  # chunks land in the top_k the LLM sees. Chosen by the A/B in decisions.md D66
-  # (bge-reranker-v2-m3 lifted R@5 from 0.665 to 0.813). Set enabled: false to fall
-  # back to plain hybrid retrieval.
+  # chunks land in the top_k the LLM sees. bge-reranker-v2-m3 lifted R@5 from 0.665
+  # to 0.813. Set enabled: false to fall back to plain hybrid retrieval.
   enabled: true
   model:   "bge-v2-m3"   # short name from src/rerank.py RERANKERS
   pool:    50            # how many top candidates to rerank (matches retrieval.candidate_pool)
@@ -91,8 +88,8 @@ reranker:
     # hybrid retrieval ranked highly (gold eval q020: retrieval #5, reranked #15, so it
     # fell out of the top-5 the LLM saw and the answer was wrongly abstained). When on,
     # we append any of retrieval's own top-N chunks that the reranker dropped, so the
-    # LLM still sees them. Adopted — decisions.md D68: answered 95 -> 98/100, negatives
-    # held 9/9, no new fabrication, no answer degraded. Set false for plain D66 behavior.
+    # LLM still sees them. Adopted because it raised answered from 95 to 98/100 with
+    # negatives held 9/9, no new fabrication, and no answer degraded.
     enabled:         true
     retrieval_top_n: 5     # how many of plain-hybrid's top chunks to guarantee survive
 
@@ -105,11 +102,11 @@ vlm:
 
 llm:
   # Answer-generation model (Stage 8), run locally via llama-cpp-python on a GGUF file.
-  # Chosen by the 4-model comparison — Qwen3-32B — see decisions.md D59/D60.
+  # Chosen by the 4-model comparison (Qwen3-32B).
   model_path:   "/workspace/models/qwen3-32b/Qwen_Qwen3-32B-Q6_K.gguf"
   n_ctx:        8192      # context window (input passages + answer)
   n_gpu_layers: -1        # -1 = offload all layers to GPU (0 = CPU-only)
   max_tokens:   768       # cap on answer length
   temperature:  0.0       # deterministic — we want faithful, not creative, answers
-  no_think:     true      # Qwen3: append "/no_think" to disable its thinking mode (D60)
+  no_think:     true      # Qwen3: append "/no_think" to disable its thinking mode
   chat_format:  null      # force a llama-cpp chat template if the GGUF's is broken (e.g. "llama-3")

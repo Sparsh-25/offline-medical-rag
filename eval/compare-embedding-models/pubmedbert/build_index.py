@@ -3,7 +3,7 @@ build_index.py — builds a FAISS dense index using NeuML/pubmedbert-base-embedd
 instead of the project's default BAAI/bge-base-en-v1.5.
 
 This is one of the candidate embedding models being compared against the BGE-base
-baseline (decisions.md D45/D46). It re-uses the exact same data/chunks/chunks.jsonl
+baseline. It re-uses the exact same data/chunks/chunks.jsonl
 as the live corpus, but writes its own faiss.index + id_map.json into THIS folder's
 index/ subdirectory — the live index/faiss.index is never touched.
 
@@ -62,7 +62,7 @@ def main() -> None:
     )
     print(f"Encoded {len(texts):,} chunks in {time.time() - t0:.1f}s  (dim={embeddings.shape[1]})")
 
-    # Same index type as the live corpus (IndexFlatIP, exact search — decisions.md D22)
+    # Same index type as the live corpus (IndexFlatIP, exact search)
     index = faiss.IndexFlatIP(embeddings.shape[1])
     index.add(embeddings.astype(np.float32))
     faiss.write_index(index, str(FAISS_PATH))

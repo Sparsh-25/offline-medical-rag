@@ -14,7 +14,7 @@ Scope note: the extraction schema is intentionally minimal — only fields
 that are actually consumed downstream (the embeddable summary text) are
 requested from the VLM. Structured numeric extraction (hazard ratios,
 p-values, cohort sizes, etc.) was removed because nothing in the pipeline
-reads it back out yet (see decisions.md D10) — reintroduce it once a
+reads it back out yet; reintroduce it once a
 consumer (e.g. metadata-filtered retrieval, numeric self-verification)
 exists, ideally paired with a VLM capable of producing it reliably.
 """
@@ -72,8 +72,8 @@ VLM_PROMPT = (
 # 2.  PYDANTIC SCHEMA
 #
 # Deliberately minimal — only fields the pipeline actually consumes today.
-# See decisions.md D10 for why structured numeric fields (hazard_ratio,
-# p_value, cohorts, data_points, etc.) were removed rather than kept unused.
+# Structured numeric fields (hazard_ratio, p_value, cohorts, data_points,
+# etc.) were removed rather than kept unused.
 # ─────────────────────────────────────────────────────────────────────────────
 
 class VisualExtraction(BaseModel):
@@ -306,10 +306,9 @@ def find_placeholder_pattern(md_text: str) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 # 9b. GROUNDING CHECK — flag drug-codename-shaped entities not in the source doc
 #
-# Narrow, explainable mitigation for the fabrication mode confirmed in
-# decisions.md D14/D16: the VLM inventing a pharma codename (and an attached
-# claim) that appears nowhere in the source document. Not a general fact-
-# checker — deliberately scoped this narrow, see D16 for why.
+# Narrow, explainable mitigation for a confirmed fabrication mode: the VLM
+# inventing a pharma codename (and an attached claim) that appears nowhere in
+# the source document. Not a general fact-checker, deliberately scoped narrow.
 # ─────────────────────────────────────────────────────────────────────────────
 
 _DRUG_CODE_PATTERN = re.compile(r"\b[A-Z]{2,4}-?\d{3,6}\b")
@@ -370,7 +369,7 @@ def build_replacement_map(doc_dir: Path, server_online: bool) -> dict[str, Any]:
             # placeholder still exists in the markdown, and without a
             # compensating entry every figure after it in this document
             # would shift by one position under the sequential-fallback
-            # matcher in inject_captions_into_markdown() (see decisions.md D14).
+            # matcher in inject_captions_into_markdown().
             replacement_map[fig_info["self_ref"]] = {
                 "action":          "remove",
                 "summary":         None,
@@ -459,7 +458,7 @@ def inject_captions_into_markdown(
     Handles all 5 placeholder formats and is idempotent on re-runs. First-time
     captioning matches bare <!-- image --> comments by explicit position;
     re-running on an already-captioned document matches by exact filename
-    only (see decisions.md D20) — never by guessing.
+    only, never by guessing.
     """
     replacements_made = 0
 
@@ -468,7 +467,7 @@ def inject_captions_into_markdown(
     # this function before — its original <!-- image --> placeholders are
     # already gone (consumed or deleted by that prior run), so there is
     # nothing left to positionally match against. Re-runs rely on exact
-    # filename matching only (decisions.md D20).
+    # filename matching only.
     already_captioned = bool(re.search(r"<!--\s*FIGURE_METADATA:", md_text))
 
     # ── Pre-pass: normalise previously-injected output → empty-alt ───────────

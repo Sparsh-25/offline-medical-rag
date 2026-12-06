@@ -7,7 +7,7 @@ Li, Das. ACL 2025 (arXiv:2410.07176). Astute RAG is a TRAINING-FREE, black-box p
 is reproduced faithfully by running its published prompts on our own Qwen3-32B — no checkpoint, no
 training, and (unlike Self-RAG's 7B) no model-size confound. The prompt templates in P_GEN / P_CON /
 P_ANS below are quoted VERBATIM from the paper's Appendix A; only the paper's own placeholders
-({question}, {context}, {context_init}) are substituted. See state.md / decisions.md for the research log.
+({question}, {context}, {context_init}) are substituted.
 
 Algorithm 1 (restated), default hyperparameters t=1, m_hat=1 ("By default, we set t=1 and m_hat=1"):
   1. Adaptive internal knowledge: I = M(P_GEN, q), up to m_hat generated "documents" (may say "I don't know").

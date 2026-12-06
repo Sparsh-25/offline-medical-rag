@@ -8,8 +8,8 @@ Why this exists
 ────────────────
 docs/architecture.md / docs/phase0.md documented IndexHNSWFlat as the chosen
 dense index type; docs/pre_phase2_plan.md later argued this was premature at
-this corpus's scale and IndexFlatIP (exact search) should be used instead —
-see decisions.md D4. Rather than pick a side from documentation debate alone,
+this corpus's scale and IndexFlatIP (exact search) should be used instead.
+Rather than pick a side from documentation debate alone,
 this script measures both directly against the real corpus and reports:
 
   1. Recall — how often HNSW's approximate search agrees with FlatIP's exact
@@ -24,8 +24,6 @@ Usage
 ─────
     python -m src.compare_index_types
     python -m src.compare_index_types --k 5      # compare at a different K
-
-See decisions.md D4/D22 for the methodology write-up and result-driven choice.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """
 revalidate_gold.py — verify every eval/gold.jsonl entry still points at the chunk that
-holds its answer, after the corpus was re-chunked (MedCPT tokenizer switch + D62 NCCN
+holds its answer, after the corpus was re-chunked (MedCPT tokenizer switch + NCCN
 watermark cleanup shifted chunk boundaries), and propose fixes for the ones that drifted.
 
 Method (we have no old chunks to diff against, so we verify by *content*): each answerable
@@ -13,7 +13,7 @@ and multi-digit integers) — and check what fraction appear in the currently-ci
 
 Verifying the *cited* chunk directly (not ranking all chunks) keeps false alarms low: a
 correct chunk that merely isn't the #1 lexical match still passes. It only prints a report;
-confirm each DRIFTED fix before editing gold.jsonl (a wrong gold id corrupts eval — D38).
+confirm each DRIFTED fix before editing gold.jsonl (a wrong gold id corrupts eval).
 
     python -m eval.revalidate_gold
 """

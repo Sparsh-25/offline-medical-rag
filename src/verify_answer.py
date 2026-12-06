@@ -1,28 +1,25 @@
 """
-verify_answer.py — Stage 9 answer grounding / faithfulness verification (in progress).
+verify_answer.py — Stage 9 answer grounding / faithfulness verification.
 
 Pipeline position:
     ... -> answer.py -> [verify_answer.py]
 
-The goal (see decisions.md D69) is to check that an *answered* response is actually
-grounded in the sources the model saw, without changing the answer. The stage has two
-parts:
+This checks that an *answered* response is actually grounded in the sources the model saw,
+without changing the answer. It works in two parts:
 
-  1. Claim decomposition  — split the answer into small checkable claims, each carrying
-                            the [SOURCE n] citation(s) it drew from.   <-- THIS FILE, so far
-  2. Evidence matching    — score each claim against its cited source with an NLI model
-                            PLUS a deterministic numeric/entity check.  <-- next, after the
-                            model A/B and the claim-level eval.
+  1. Claim decomposition: split the answer into small checkable claims, each carrying the
+     [SOURCE n] citation(s) it drew from.
+  2. Evidence matching: check each claim against its cited source with deterministic
+     numeric, ratio-label, and entity checks (no NLI model; a learned NLI stage is left
+     as future work).
 
-This file implements part 1 only. It is deliberately dependency-free (standard library +
-`re`) so it runs on a plain machine with no torch, and so the decomposition is fully
-deterministic and reproducible — the same answer always yields the same claims.
+It is deliberately light on dependencies (standard library + `re`) so it runs on a plain
+machine with no torch, and so the result is fully deterministic and reproducible: the same
+answer always yields the same claims and verdicts.
 
-Why deterministic sentence-level claims instead of an LLM atomic-fact decomposer:
-an LLM decomposer is a second generative stage that can silently drop, merge, or reword
-claims (a dropped claim is an unchecked claim — a safety hole). We start simple and will
-escalate to LLM atomic decomposition ONLY if the claim-level eval shows sentence-level is
-too coarse. See decisions.md D69.
+Why deterministic checks instead of an LLM fact-checker: an LLM checker is a second
+generative stage that can silently drop, merge, or reword claims, and a dropped claim is an
+unchecked claim, which is a safety hole.
 
 Usage (produce the labelling sheet the faithfulness eval will need):
     python -m src.verify_answer --answers eval/answers_gold_47docs_safetynet.jsonl \
@@ -117,7 +114,7 @@ def decompose_claims(answer_text: str) -> list[dict]:
 # A claim citing [SOURCE n] points at the n-th source the model saw, i.e. the n-th entry of
 # the answer's retrieved_chunk_ids (1-indexed, in rank order). We map that back to the
 # chunk's text from chunks.jsonl. An UNcited claim has no specific source to check, so we
-# fall back to the full set of chunks the model saw (the D69 "cited-first, then full-set"
+# fall back to the full set of chunks the model saw (the "cited-first, then full-set"
 # rule — an uncited claim is only "unsupported" if nothing retrieved backs it).
 
 def load_chunk_texts(chunks_path: Path) -> dict[str, str]:
@@ -155,7 +152,7 @@ def _seen_ids(row: dict) -> list[str]:
     return [s["chunk_id"] for s in sorted(row.get("sources", []), key=lambda s: s.get("rank", 0))]
 
 
-# --- numeric grounding check (the deterministic primary signal, D69) --------------------
+# --- numeric grounding check (the deterministic primary signal) -------------------------
 # Our safety-critical claims are quantitative (HR, %, dose, CI, cost), and this is exactly
 # where NLI is blind. So for every number in a claim we require a matching number in the
 # cited evidence. "Matching" allows rounding: a claim's 0.59 is satisfied by an evidence

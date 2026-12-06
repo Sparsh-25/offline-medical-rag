@@ -39,7 +39,7 @@ FIG_MIN_H = EXTRACTION_CFG.get("figure_min_height", 200)   # px
 
 # ── Known PDF font-encoding glyph corruption ─────────────────────────────────
 # Some source PDFs use custom/subset fonts whose cmap tables can't be resolved
-# for a handful of symbol glyphs. Confirmed (decisions.md D28) that this exists
+# for a handful of symbol glyphs. Confirmed that this exists
 # in the PDF's own text layer, before Docling touches it — verified via raw
 # pdfium text extraction — so no Docling backend/OCR setting can avoid it.
 # Forced full-page OCR *can* recover the correct symbols but was found to
@@ -61,11 +61,11 @@ _GLYPH_FIXES: dict[str, str] = {
 # each corrupted codepoint maps to a *different* intended letter depending on
 # context, so a blind substitution risks being wrong, and the affected text
 # (author names, city names, references) carries no clinical/retrieval
-# significance for this project. See decisions.md D28.
+# significance for this project.
 
 
 def _fix_known_glyph_corruption(text: str) -> str:
-    """Repair known PDF font-encoding corruption (see decisions.md D28). No-op if none present."""
+    """Repair known PDF font-encoding corruption. No-op if none present."""
     for bad, good in _GLYPH_FIXES.items():
         text = text.replace(bad, good)
     return text
@@ -77,12 +77,12 @@ def _fix_known_glyph_corruption(text: str) -> str:
 # ("Printed by <name> on <date>"), the copyright line, and the End-User License
 # clause ("...MAY NOT... use it with any artificial intelligence model or tool").
 # Docling rendered these as `##` headings, so they became the section label for
-# ~237 chunks and injected the reader's name + DRM text into the corpus (D62).
+# ~237 chunks and injected the reader's name + DRM text into the corpus.
 #
 # Scope is deliberately NARROW — NCCN's watermark only. A survey of the other
 # publishers (ASCO, ESMO, Frontiers, journals) found their names appear almost
 # entirely inside legitimate reference citations and author affiliations, not as
-# page boilerplate — so a broader strip would delete real content (see decisions.md D62).
+# page boilerplate, so a broader strip would delete real content.
 _WATERMARK_PATTERNS = [
     re.compile(r"PLEASE NOTE that use of this NCCN Content", re.IGNORECASE),
     re.compile(r"Printed by .+ on \d{1,2}/\d{1,2}/\d{4}"),   # personalized print stamp (name-agnostic)
@@ -378,8 +378,8 @@ def extract_all(force: bool = False):
 def clean_existing_markdown() -> None:
     """
     Apply strip_org_boilerplate() in place to every already-extracted <doc_id>.md.
-    Lets us clean the corpus of the NCCN watermark without re-running Docling — run
-    it, then re-run chunk.py + embed.py. See decisions.md D62.
+    Lets us clean the corpus of the NCCN watermark without re-running Docling: run
+    it, then re-run chunk.py + embed.py.
     """
     total = 0
     for md_path in sorted(EXTRACTED_DIR.glob("*/*.md")):
@@ -401,7 +401,7 @@ if __name__ == "__main__":
                    help="Re-extract even if extraction_log.json already exists")
     p.add_argument("--clean-watermarks", action="store_true",
                    help="Strip NCCN watermark/boilerplate from existing extracted .md files "
-                        "in place, then exit (no Docling needed). See decisions.md D62.")
+                        "in place, then exit (no Docling needed).")
     args = p.parse_args()
 
     if args.clean_watermarks:

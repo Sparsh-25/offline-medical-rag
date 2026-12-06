@@ -2,11 +2,10 @@
 build_index.py — builds a FAISS dense index using BAAI/bge-base-en-v1.5.
 
 BGE-base was the project's original embedding model and the baseline the
-embedding-model comparison was measured against (decisions.md D45/D50). After
-BGE-M3 was chosen as the new production model (decisions.md D52), this script
-preserves BGE-base's index here for reproducibility — so the D45/D50 numbers
-can always be regenerated and checked, even though BGE-base is no longer the
-live index/faiss.index.
+embedding-model comparison was measured against. After a newer model was
+chosen for production, this script preserves BGE-base's index here for
+reproducibility, so those numbers can always be regenerated and checked, even
+though BGE-base is no longer the live index/faiss.index.
 
 It re-uses the exact same data/chunks/chunks.jsonl as the live corpus, but
 writes its own faiss.index + id_map.json into THIS folder's index/
@@ -66,7 +65,7 @@ def main() -> None:
     )
     print(f"Encoded {len(texts):,} chunks in {time.time() - t0:.1f}s  (dim={embeddings.shape[1]})")
 
-    # Same index type as the live corpus (IndexFlatIP, exact search — decisions.md D22)
+    # Same index type as the live corpus (IndexFlatIP, exact search)
     index = faiss.IndexFlatIP(embeddings.shape[1])
     index.add(embeddings.astype(np.float32))
     faiss.write_index(index, str(FAISS_PATH))

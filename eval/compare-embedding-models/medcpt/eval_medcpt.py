@@ -7,7 +7,7 @@ MedCPT can't use src.retrieve.retrieve() directly: that function always
 encodes queries with a SentenceTransformer, but MedCPT queries need the
 Query-Encoder (a different model from the Article-Encoder used to build
 index/faiss.index in this folder) via raw transformers + manual [CLS]-token
-pooling — see build_index.py's docstring and decisions.md D46/D53.
+pooling (see build_index.py's docstring).
 
 What's reused vs. new:
   - sparse_search, reciprocal_rank_fusion, weighted_score_fusion,

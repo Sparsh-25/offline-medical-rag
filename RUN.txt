@@ -1,0 +1,173 @@
+=====================================================================
+ Offline Oncology RAG Agent - how to run every part of the project
+ From raw PDFs to a graded answer, plus the full evaluation suite.
+---------------------------------------------------------------------
+ Notes before you start
+  * Run every command from the project root ("Oncology Agent/") with
+    the venv active, unless a line says otherwise.
+  * src.* modules run the live pipeline. eval.* scripts run the
+    experiments and read/write their files under eval/.
+  * Steps marked [GPU] load the 32B model (llama-cpp-python + the
+    GGUF file) and must run on the GPU box. Everything else runs on
+    CPU, including the whole retrieval side and the faithfulness check.
+  * config.yaml holds every default (retrieval settings, model paths).
+=====================================================================
+
+
+---------------------------------------------------------------------
+ 0. SETUP (once)
+---------------------------------------------------------------------
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+# API key is only for the one-time metadata step, never at query time.
+cp .secrets/secrets.yaml.example .secrets/secrets.yaml
+# then paste your Groq key into .secrets/secrets.yaml
+
+
+---------------------------------------------------------------------
+ 1. INGESTION  (data/raw/*.pdf  ->  indexed chunks)
+---------------------------------------------------------------------
+# 1a. Metadata extraction  (offline ground truth -> CrossRef -> PubMed -> LLM)
+python -m src.meta_builder                 # all PDFs in data/raw/
+python -m src.meta_builder --pdf data/raw/my_paper.pdf
+python -m src.meta_builder --no-llm        # CrossRef + Entrez only, no API key
+
+# 1b. Document parsing  (Docling: PDF -> structured markdown)
+python -m src.extract                       # all PDFs
+python -m src.extract --pdf data/raw/my_paper.pdf --force
+
+# 1c. Figure captioning  (VLM; built but EXCLUDED from the live corpus
+#     because it was caught fabricating captions - keep it off)
+python -m src.caption                       # all documents
+python -m src.caption --doc-id my_doc_id
+
+# 1d. Chunking  (header-aware split -> data/chunks/chunks.jsonl)
+python -m src.chunk
+
+# 1e. Indexing  (dense FAISS + sparse BM25 -> index/)
+python -m src.embed                         # both indexes
+python -m src.embed --dense-only            # rebuild FAISS only (after model change)
+python -m src.embed --index-type hnsw       # one-off index-type comparison
+# re-run embed after ANY chunk.py change (no automatic staleness check)
+
+
+---------------------------------------------------------------------
+ 2. SANITY CHECK the built index
+---------------------------------------------------------------------
+python -m src.verify                        # 4-check suite on the current index
+
+
+---------------------------------------------------------------------
+ 3. RETRIEVAL only  (ranked, source-attributed passages, no LLM)
+---------------------------------------------------------------------
+python -m src.retrieve --query "What is the ORR for T-DXd in HER2-low breast cancer?" --mode hybrid --top-k 5
+#   --mode  dense | hybrid | rrf
+
+
+---------------------------------------------------------------------
+ 4. FULL ANSWER  (retrieve -> rerank -> safety net -> generate -> cite)  [GPU]
+---------------------------------------------------------------------
+python -m src.answer --query "What is the ORR for T-DXd in HER2-low breast cancer?"
+python -m src.answer --query "..." --top-k 5
+
+
+---------------------------------------------------------------------
+ 5. LIVE WEB UI  (the interface used for the demo screenshots)  [GPU]
+---------------------------------------------------------------------
+python -m web.app                           # serves on http://localhost:8050
+python -m web.app --port 8050
+# rebuild the static viewer page if needed:
+python -m web.build_viewer
+
+
+---------------------------------------------------------------------
+ 6. EVALUATION - RETRIEVAL  (gold set: 109 queries = 100 answerable + 9 unanswerable)
+---------------------------------------------------------------------
+python -m eval.eval_retrieval                           # all modes
+python -m eval.eval_retrieval --mode hybrid --by-type   # one mode, split by query type
+python -m eval.eval_retrieval --sweep hybrid_alpha      # parameter sweep
+python -m eval.eval_retrieval --embedding-model medcpt --index-dir eval/compare-embedding-models/medcpt
+python -m eval.threshold_calibration                    # confidence-threshold calibration
+
+# Rebuild any of the four embedding indexes for the embedding comparison:
+python eval/compare-embedding-models/medcpt/build_index.py
+python eval/compare-embedding-models/bge_base/build_index.py
+python eval/compare-embedding-models/bge_m3/build_index.py
+python eval/compare-embedding-models/pubmedbert/build_index.py
+
+# Reranker comparison (top-5, four rerankers vs the no-rerank baseline):
+python -m eval.compare_rerankers --reranker bge-v2-m3
+python -m eval.compare_rerankers --summary               # reprint saved results
+
+
+---------------------------------------------------------------------
+ 7. EVALUATION - ANSWERS  (end-to-end generation graded on the gold set)  [GPU]
+---------------------------------------------------------------------
+python -m eval.eval_answers                              # generate + score
+python -m eval.eval_answers --limit 5                    # quick smoke test
+python -m eval.eval_answers --metrics-only               # recompute from saved answers
+python -m eval.eval_answers --show                       # print answer + sources + gold
+
+# Safety-net ablation (answered/refused with vs without the safety net):
+python -m eval.run_ablation                              # full ladder
+python -m eval.run_ablation --only <variant>
+python -m eval.run_ablation --table-only                 # table from saved files
+
+
+---------------------------------------------------------------------
+ 8. FAITHFULNESS CHECK  (deterministic claim-level verifier - the core safety step)
+---------------------------------------------------------------------
+# Runs on CPU. Splits each answer into claims and checks numbers + entities
+# against the exact cited passage.
+python -m src.verify_answer --answers eval/answers_gold_47docs_safetynet.jsonl \
+    --chunks data/chunks/chunks.jsonl --verify \
+    --out eval/claim_labels.csv --verdicts-out eval/verdicts.jsonl
+python -m src.verify_answer --answers eval/answers_gold_47docs_safetynet.jsonl \
+    --chunks data/chunks/chunks.jsonl --check-numbers     # numeric check only
+
+
+---------------------------------------------------------------------
+ 9. EVALUATION - 4-LLM HEAD-TO-HEAD  (same passages + prompt, different models)  [GPU]
+---------------------------------------------------------------------
+# 9a. Build the fixed passage set each model answers from:
+python -m eval.build_harness_inputs                      # -> harness_inputs.json
+python -m eval.build_harness_inputs_natural              # natural-wording variant
+
+# 9b. Run each GGUF model over those inputs:
+python -m eval.answer_harness --model-path /path/to/Qwen_Qwen3-32B-Q6_K.gguf --name qwen3-32b
+python -m eval.answer_harness --model-path /path/to/model.gguf --name <short-name> --no-think
+#   add --chat-format <fmt> only if a GGUF's built-in template is broken
+
+
+---------------------------------------------------------------------
+ 10. EVALUATION - 5-SYSTEM COMPARISON  (ours vs the baselines)  [GPU to generate, CPU to grade]
+---------------------------------------------------------------------
+# Generate each comparison system's answers (all reuse our retrieved passages):
+python -m eval.run_naive_rag                             # naive RAG control
+python -m eval.run_closed_book                           # no-retrieval floor
+python -m eval.run_astute_rag                            # Astute RAG (ACL 2025)
+python -m eval.run_selfrag                               # Self-RAG (ICLR 2024)
+#   each: --limit N for a smoke test, --metrics-only to rescore
+
+# Grade everything side by side with the deterministic checker (CPU):
+python -m eval.compare_systems
+python -m eval.compare_systems --systems ours=answers_heldout.jsonl self-rag=answers_heldout_selfrag.jsonl
+
+
+---------------------------------------------------------------------
+ 11. DEMO BANK  (36-question abstain stress test + per-stage latency)  [GPU]
+---------------------------------------------------------------------
+python -m eval.run_demo_bank
+python -m eval.run_demo_bank --limit 5                   # smoke test
+python -m eval.run_demo_bank --metrics-only              # recompute the summary
+
+
+---------------------------------------------------------------------
+ 12. GOLD-SET MAINTENANCE  (only when the corpus or chunks change)
+---------------------------------------------------------------------
+python -m eval.revalidate_gold                           # re-check gold chunk ids still resolve
+python -m eval.browse_chunks                             # inspect chunks by id/keyword
+python -m eval.review_gold                               # gold-set construction helper
+=====================================================================

@@ -34,7 +34,7 @@ import numpy as np
 import yaml
 # sentence_transformers is imported lazily inside build_encode_fn() (symmetric branch
 # only); the MedCPT/asymmetric path uses raw transformers, so the box can run verify.py
-# without sentence-transformers installed (no torch risk — see decisions.md D59).
+# without sentence-transformers installed (no torch risk).
 
 # ── Root-relative config (works regardless of CWD) ───────────────────────────
 _ROOT = Path(__file__).resolve().parent.parent
@@ -48,7 +48,7 @@ def build_encode_fn():
     Returns a function query -> L2-normalised np.ndarray embedding, matching
     config.yaml embedding.architecture ("symmetric": one SentenceTransformer
     model, or "asymmetric": a MedCPT-style dual-encoder, using its Query-Encoder
-    half here — see decisions.md D53/D56).
+    half here).
 
     Deliberately NOT imported from src.retrieve: this file's whole purpose is
     to sanity-check retrieval with an independently-written code path, so a bug
@@ -275,7 +275,7 @@ def check_embedding_sanity(chunks: list[dict], embeddings: np.ndarray) -> None:
 
 def check_dense_retrieval(
     chunks:    list[dict],
-    index:     Any,           # faiss.IndexFlatIP at runtime (decisions.md D22)
+    index:     Any,           # faiss.IndexFlatIP at runtime
     chunk_map: dict,
     encode_fn,                # query: str -> np.ndarray, from build_encode_fn()
 ) -> None:
@@ -303,9 +303,9 @@ def check_dense_retrieval(
     • Unreachable: ✓/⚠ whether the top-1 score stays below the confident-match
       threshold (config.yaml retrieval.confidence_threshold — see below); a
       high score here is a false-positive risk
-    • Score threshold: calibrated via a 4-tier graduated query experiment
-      (decisions.md D57), not guessed — normalised vectors mean FAISS inner
-      product *is* cosine similarity here, not a different metric
+    • Score threshold: calibrated via a 4-tier graduated query experiment,
+      not guessed; normalised vectors mean FAISS inner product *is* cosine
+      similarity here, not a different metric
 
     • Clinical coherence: the answer should make sense (e.g. ribociclib → MONALEESA-2)
 
@@ -322,8 +322,8 @@ def check_dense_retrieval(
     print("CHECK 3: Dense retrieval smoke test")
     print("=" * 60)
 
-    # cosine similarity — see docstring. Value from config.yaml retrieval.confidence_threshold,
-    # calibrated in decisions.md D57 (was a guessed 0.5 before that — see D24).
+    # cosine similarity (see docstring). Value from config.yaml retrieval.confidence_threshold,
+    # calibrated by experiment (was a guessed 0.5 before that).
     GOOD_MATCH_THRESHOLD = cfg["retrieval"]["confidence_threshold"]
 
     # 6 reachable queries (one per corpus document, full coverage) + 3
@@ -331,7 +331,7 @@ def check_dense_retrieval(
     # negative controls, expected_fragment=None). Previously 3 of the
     # "reachable" queries referenced doc_id fragments ("meta", "destiny",
     # "waks") that don't exist anywhere in this project's 6-document corpus,
-    # making them fail regardless of retrieval quality (decisions.md D23).
+    # making them fail regardless of retrieval quality.
     test_queries = [
         # (query_text, expected_doc_id_substring_or_None)
         ("What is the median overall survival for ribociclib plus letrozole?",

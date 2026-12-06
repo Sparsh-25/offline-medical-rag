@@ -6,23 +6,22 @@ single cosine-similarity threshold can separate "genuinely relevant" from
 Why dense mode only, not hybrid or rrf:
     hybrid mode's top-1 score is provably uninformative as a confidence
     signal — min-max normalization guarantees the top candidate scores ~1.0
-    for any query, regardless of relevance (decisions.md D43 finding 2). RRF's
+    for any query, regardless of relevance. RRF's
     score is a rank-based fraction, not a similarity at all. Only dense mode's
     score is a real cosine similarity: vectors are L2-normalised at both
     index-build and query time, and FAISS IndexFlatIP's inner product of two
     unit vectors is mathematically identical to cosine similarity (confirmed
-    in code, decisions.md D23). That's the only score meaningful to compare
+    in code). That's the only score meaningful to compare
     against a threshold.
 
 Background:
-    decisions.md D41 already found that no single cosine threshold could
+    An earlier run already found that no single cosine threshold could
     separate relevant from irrelevant on 10 adversarial near-miss negatives,
     using BGE-base. This script instead uses a graduated 4-tier query set
     (unrelated -> surface-level oncology -> in-depth non-breast-cancer
     oncology -> breast cancer) run against the CURRENT production model
-    (MedCPT, decisions.md D56) — a different embedding space, so this is a
-    genuine re-test on the model actually in production, not a rerun of D41.
-    See decisions.md D57 for the full write-up and interpretation.
+    (MedCPT), a different embedding space, so this is a genuine re-test on the
+    model actually in production, not a rerun of the earlier one.
 
 Usage:
     python -m eval.threshold_calibration
@@ -88,8 +87,7 @@ def run_tier(label: str, queries: list[str]) -> list[float]:
     Prints score AND the actual retrieved chunk (doc_id + a text snippet) for
     every query, not just the score — a score alone can't tell you whether a
     "high" number means a genuine match or a coincidentally-similar but
-    irrelevant chunk (e.g. an author-affiliations list). See decisions.md D57
-    for why this distinction mattered here.
+    irrelevant chunk (e.g. an author-affiliations list).
     """
     scores = []
     print(f"\n=== {label} (n={len(queries)}) ===")

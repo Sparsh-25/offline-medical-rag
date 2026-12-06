@@ -7,7 +7,7 @@ Pipeline position:
 Given a query, this:
   1. retrieves the top chunks (retrieve.py — MedCPT + BM25 hybrid),
   2. builds the grounded RAG prompt (prompt.py — system prompt v1.2),
-  3. runs the local LLM (Qwen3-32B Q6_K via llama-cpp-python — see decisions.md D59/D60),
+  3. runs the local LLM (Qwen3-32B Q6_K via llama-cpp-python),
   4. returns a grounded answer plus the sources it was given.
 
 All settings come from config.yaml -> llm. The model runs wherever llama-cpp-python and
@@ -59,7 +59,7 @@ def retrieve_top_k(query: str, top_k: int) -> list[dict]:
     """
     Get the top_k chunks for a query. If the reranker is enabled (config), pull a
     larger uncapped candidate pool, reorder it with the cross-encoder, then apply the
-    per-doc cap and keep top_k — the exact flow the D66 A/B measured (R@5 0.813).
+    per-doc cap and keep top_k (the flow measured at R@5 0.813).
     Otherwise fall back to plain hybrid retrieval.
     """
     if not RERANK_CFG.get("enabled"):
@@ -73,7 +73,7 @@ def retrieve_top_k(query: str, top_k: int) -> list[dict]:
     # that plain retrieval ranked highly (gold eval q020). If enabled, append retrieval's
     # own top-N chunks that the reranker dropped, so they still reach the LLM. `pool` is
     # still in retrieval order here (rerank/cap_top_k both return new lists), so we take
-    # retrieval's top-N straight from it with the same per-doc cap. See decisions.md D68.
+    # retrieval's top-N straight from it with the same per-doc cap.
     sn = RERANK_CFG.get("safety_net", {})
     if sn.get("enabled"):
         retrieval_top = cap_top_k(pool, max_per_doc=MAX_PER_DOC, top_k=sn.get("retrieval_top_n", 5))
@@ -99,7 +99,7 @@ def load_llm():
     except ImportError:
         raise ImportError(
             "llama-cpp-python is not installed here. Install it on the machine that has "
-            "the GPU and the GGUF model (see decisions.md D59 for the build command)."
+            "the GPU and the GGUF model."
         )
 
     model_path = LLM_CFG["model_path"]
